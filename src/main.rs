@@ -1,5 +1,6 @@
 //! slivar-rs: a Rust port of slivar (https://github.com/brentp/slivar, MIT).
 
+mod engine;
 mod expr_cmd;
 mod ped;
 
@@ -18,10 +19,21 @@ enum Command {
     Expr(expr_cmd::ExprArgs),
 }
 
+/// Stack for the thread that evaluates expressions. User functions may
+/// recurse (pedigree walks), and the engine caps nesting well inside this.
+pub const EVAL_STACK_BYTES: usize = 256 * 1024 * 1024;
+
 fn main() {
     let cli = Cli::parse();
-    let result = match cli.command {
-        Command::Expr(args) => expr_cmd::run(&args),
+    let worker = std::thread::Builder::new()
+        .stack_size(EVAL_STACK_BYTES)
+        .spawn(move || match cli.command {
+            Command::Expr(args) => expr_cmd::run(&args),
+        })
+        .expect("failed to start worker thread");
+    let result = match worker.join() {
+        Ok(r) => r,
+        Err(_) => std::process::exit(101),
     };
     if let Err(err) = result {
         eprintln!("[slivar-rs] ERROR {err:#}");
