@@ -5,6 +5,7 @@ use crate::engine::interp::{Engine, Host};
 use crate::engine::ir::Program;
 use crate::engine::value::{err, HostObj, JsError, JsResult, Value};
 use crate::vcfio::FormatBuffer;
+use crate::gnotate::Gnotater;
 use crate::groups::Group;
 use crate::impact::{self, GeneFields, ImpactOrder};
 use crate::ped::{self, Sample};
@@ -472,6 +473,8 @@ pub struct Evaluator {
     slot_fam: u32,
     skip_non_variable: bool,
     info_warnings: usize,
+    /// Annotation archives applied to every record before evaluation.
+    pub gnotaters: Vec<Gnotater>,
 }
 
 /// Find the CSQ-style fields upstream would use. For each of ANN, CSQ, BCSQ
@@ -580,6 +583,7 @@ impl Evaluator {
             groups: bound_groups,
             skip_non_variable: config.skip_non_variable,
             info_warnings: 0,
+            gnotaters: Vec::new(),
         })
     }
 
@@ -736,6 +740,9 @@ impl Evaluator {
     /// Evaluate every expression on one variant. `nerrors` counts expression
     /// errors, which upstream tolerates up to a fraction of all variants.
     pub fn evaluate(&mut self, rec: &mut Record, nerrors: &mut usize) -> Result<Vec<ExResult>> {
+        for g in self.gnotaters.iter_mut() {
+            g.annotate(rec)?;
+        }
         self.prepare(rec)?;
         let pass_through = || vec![ExResult { name: String::new(), samples: Vec::new(), family_only: false }];
         if self.info_expr.is_none() && !self.has_sample_expressions() {

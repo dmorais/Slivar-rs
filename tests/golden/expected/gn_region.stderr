@@ -1,0 +1,8 @@
+[slivar] 3 samples matched in VCF and PED to be evaluated
+[slivar] message for tests/data/gnotate/upstream-ashk.zip:
+   > created on:2026-12-04
+[slivar tsv] warning! didn't find ANN in header in tests/data/ashk-trio.vcf.gz trying other fields
+[slivar tsv] warning! didn't find CSQ in header in tests/data/ashk-trio.vcf.gz trying other fields
+[slivar tsv] warning! didn't find CSQ in header in tests/data/ashk-trio.vcf.gz trying other fields
+[slivar] evaluating on 1 trios
+[slivar] Finished. evaluated 137 total variants and wrote 137 variants that passed your slivar expressions.

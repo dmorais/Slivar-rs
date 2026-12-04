@@ -81,3 +81,22 @@ rv_var_in_loop|--pass-only -v tests/data/ashk-trio.vcf.gz --ped tests/data/ashk-
 rv_strict_assign|-v tests/data/review/base2.vcf --ped tests/data/review/base.ped --trio "s:x = 5; x > 3" --trio "h:kid.het"
 # an expression starting with '-'
 rv_leading_minus|-v tests/data/review/one.vcf --info "-INFO.DP == -30"
+# ---- M3: gnotate annotation (archives built by upstream slivar 0.3.4, in tests/data/gnotate) ----
+gn_clinvar_self|-g tests/data/gnotate/upstream-clinvar.zip -v tests/data/gnotate/clinvar_20191007.vcf.gz
+gn_issue_27|-g tests/data/gnotate/upstream-clinvar.zip -v tests/data/gnotate/test-27.vcf.gz
+gn_indel_bug|-g tests/data/gnotate/upstream-indel-bug.zip -v tests/data/gnotate/indel-bug.vcf
+# exact, filtered, long, absent, symbolic and no-ALT alleles; chromosomes absent from the archive; chrMT
+gn_multi_query|-g tests/data/gnotate/upstream-multi.zip -v tests/data/gnotate/query.vcf
+gn_multi_self|-g tests/data/gnotate/upstream-multi.zip -v tests/data/gnotate/src.vcf
+gn_multi_info|-g tests/data/gnotate/upstream-multi.zip -v tests/data/gnotate/query.vcf --info "INFO.gno_af > 0.2 && !('gno_af_filter' in INFO) && INFO.gno_nh >= 0"
+gn_multi_info_missing|-g tests/data/gnotate/upstream-multi.zip -v tests/data/gnotate/query.vcf --info "INFO.gno_af == -1"
+gn_two_archives|-g tests/data/gnotate/upstream-multi.zip -g tests/data/gnotate/upstream-multi-max.zip -v tests/data/gnotate/query.vcf
+gn_trio|--pass-only -g tests/data/gnotate/upstream-ashk.zip -g tests/data/gnotate/upstream-two-vcfs.zip -v tests/data/ashk-trio.vcf.gz --ped tests/data/ashk-trio.ped --info "INFO.ash_af < 0.3 && INFO.ash_dp > 100" --trio "rare_het:kid.het && INFO.exac == -1"
+gn_region|-g tests/data/gnotate/upstream-ashk.zip -v tests/data/ashk-trio.vcf.gz --ped tests/data/ashk-trio.ped --region 2:1-5000000 --trio "h:kid.het && INFO.ash_af == INFO.AF[0]"
+gn_wrong_archive_chroms|-g tests/data/gnotate/upstream-clinvar.zip -v tests/data/gnotate/query.vcf
+gn_missing_zip|-g XXXXXXXXXX.zip -v tests/data/ashk-trio.vcf.gz
+gn_not_a_zip|-g tests/data/gnotate/src.vcf -v tests/data/gnotate/query.vcf
+# ---- --exclude: BED of regions whose variants are never written or counted ----
+ex_bed|-v tests/data/ashk-trio.vcf.gz --ped tests/data/ashk-trio.ped --exclude tests/data/exclude.bed --trio "h:kid.het"
+ex_bed_gz_info|-v tests/data/ashk-trio.vcf.gz --exclude tests/data/exclude.bed.gz --info "variant.FILTER == 'PASS'"
+ex_bed_region_gnotate|-v tests/data/ashk-trio.vcf.gz --ped tests/data/ashk-trio.ped -x tests/data/exclude.bed --region 1:1-2000000 -g tests/data/gnotate/upstream-ashk.zip --sample-expr "het:sample.het"

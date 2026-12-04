@@ -3,8 +3,10 @@
 mod engine;
 mod evaluator;
 mod expr_cmd;
+mod gnotate;
 mod groups;
 mod impact;
+mod make_gnotate;
 mod ped;
 mod vcfio;
 
@@ -17,10 +19,14 @@ struct Cli {
     command: Command,
 }
 
+// Parsed once per run; boxing the larger variant would buy nothing.
+#[allow(clippy::large_enum_variant)]
 #[derive(Subcommand)]
 enum Command {
     /// filter and/or annotate with INFO, trio, sample, group expressions
     Expr(expr_cmd::ExprArgs),
+    /// make a gnotate zip file for a given VCF
+    MakeGnotate(make_gnotate::MakeGnotateArgs),
 }
 
 /// Stack for the thread that evaluates expressions. User functions may
@@ -33,6 +39,7 @@ fn main() {
         .stack_size(EVAL_STACK_BYTES)
         .spawn(move || match cli.command {
             Command::Expr(args) => expr_cmd::run(&args),
+            Command::MakeGnotate(args) => make_gnotate::run(&args),
         })
         .expect("failed to start worker thread");
     let result = match worker.join() {

@@ -1,0 +1,8 @@
+[slivar] skipping bad bed line:bad line
+[slivar] 3 samples matched in VCF and PED to be evaluated
+[slivar] message for tests/data/gnotate/upstream-ashk.zip:
+   > created on:2026-12-04
+[slivar tsv] warning! didn't find ANN in header in tests/data/ashk-trio.vcf.gz trying other fields
+[slivar tsv] warning! didn't find CSQ in header in tests/data/ashk-trio.vcf.gz trying other fields
+[slivar tsv] warning! didn't find CSQ in header in tests/data/ashk-trio.vcf.gz trying other fields
+[slivar] Finished. evaluated 301 total variants and wrote 301 variants that passed your slivar expressions.

@@ -1,0 +1,38 @@
+##fileformat=VCFv4.2
+##FILTER=<ID=PASS,Description="ok">
+##FILTER=<ID=q10,Description="q">
+##INFO=<ID=DP,Number=1,Type=Integer,Description="dp">
+##contig=<ID=chr1>
+##contig=<ID=chr2>
+##contig=<ID=chr3>
+##contig=<ID=chrMT>
+##contig=<ID=chrX>
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO
+chr1	100	.	A	G	.	PASS	DP=1
+chr1	100	.	A	T	.	PASS	DP=2
+chr1	100	.	A	C	.	PASS	DP=3
+chr1	100	.	A	G,T	.	PASS	DP=4
+chr1	150	.	A	G	.	q10	DP=5
+chr1	200	.	AT	A	.	PASS	DP=6
+chr1	300	.	G	CCCCCCCCCCCCCCCC	.	PASS	DP=7
+chr1	300	.	G	CCCCCCCCCCCCCCCCT	.	PASS	DP=8
+chr1	300	.	G	CCCCCCCCCCCCCCCCG	.	PASS	DP=9
+chr1	300	.	G	CCCCCCCCCCCCCCCCA	.	PASS	DP=10
+chr1	300	.	G	A	.	PASS	DP=11
+chr1	300	.	G	T	.	PASS	DP=12
+chr1	400	.	AAAAAAAAAA	AAAA	.	PASS	DP=13
+chr1	400	.	AAAAAAAAAA	AAA	.	PASS	DP=14
+chr1	400	.	AAAAAAAAAA	AAAAA	.	PASS	DP=15
+chr1	400	.	A	T	.	PASS	DP=16
+chr1	500	.	N	A	.	PASS	DP=17
+chr1	500	.	T	A	.	PASS	DP=18
+chr1	600	.	A	.	.	PASS	DP=19
+chr1	700	.	A	<DEL>	.	PASS	DP=20
+chr1	700	.	A	<DUP>	.	PASS	DP=21
+chr1	9000	.	A	G	.	PASS	DP=22
+chr2	100	.	C	T	.	PASS	DP=23
+chr2	101	.	C	T	.	PASS	DP=24
+chr3	100	.	C	T	.	PASS	DP=25
+chrMT	50	.	G	A	.	PASS	DP=26
+chrX	10	.	T	C	.	PASS	DP=27
+chr1	100	.	A	G	.	PASS	DP=28

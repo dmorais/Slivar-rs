@@ -1,0 +1,11 @@
+[slivar] 0 samples matched in VCF and PED to be evaluated
+[slivar] message for tests/data/gnotate/upstream-multi.zip:
+   > created on:2026-12-04
+[slivar tsv] warning! didn't find ANN in header in tests/data/gnotate/query.vcf trying other fields
+[slivar tsv] warning! didn't find ANN in header in tests/data/gnotate/query.vcf trying other fields
+[slivar tsv] warning! didn't find CSQ in header in tests/data/gnotate/query.vcf trying other fields
+[slivar tsv] warning! didn't find CSQ in header in tests/data/gnotate/query.vcf trying other fields
+[slivar tsv] warning! didn't find BCSQ in header in tests/data/gnotate/query.vcf trying other fields
+[slivar tsv] warning! didn't find BCSQ in header in tests/data/gnotate/query.vcf trying other fields
+[slivar] warning! found multiallelic site at chr1:100. slivar will do sane things with this, but it's better to decompose
+[slivar] Finished. evaluated 28 total variants and wrote 9 variants that passed your slivar expressions.

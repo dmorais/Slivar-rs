@@ -1,0 +1,30 @@
+##fileformat=VCFv4.2
+##FILTER=<ID=PASS,Description="ok">
+##FILTER=<ID=RF,Description="rf">
+##INFO=<ID=AF,Number=A,Type=Float,Description="af">
+##INFO=<ID=AC,Number=1,Type=Integer,Description="ac">
+##INFO=<ID=NH,Number=1,Type=Integer,Description="nhomalt">
+##contig=<ID=chr1>
+##contig=<ID=chr2>
+##contig=<ID=chrMT>
+##contig=<ID=X>
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO
+chr1	100	.	A	G	.	PASS	AF=0.1;AC=3;NH=1
+chr1	100	.	A	G	.	PASS	AF=0.25;AC=7;NH=2
+chr1	100	.	A	T	.	RF	AF=0.001;AC=1
+chr1	150	.	A	G	.	.	AC=2;NH=0
+chr1	200	.	AT	A	.	PASS	AF=1e-05;AC=1;NH=0
+chr1	300	.	G	CCCCCCCCCCCCCCCC	.	PASS	AF=0.5;AC=10;NH=3
+chr1	300	.	G	CCCCCCCCCCCCCCCCT	.	PASS	AF=0.125;AC=11;NH=4
+chr1	300	.	G	CCCCCCCCCCCCCCCCT	.	PASS	AF=0.3;AC=5;NH=1
+chr1	300	.	G	CCCCCCCCCCCCCCCCG	.	RF	AF=0.0625;AC=12;NH=5
+chr1	300	.	G	A	.	PASS	AF=0.33333334;AC=4;NH=0
+chr1	400	.	AAAAAAAAAA	AAAA	.	PASS	AF=0.75;AC=9;NH=2
+chr1	400	.	AAAAAAAAAA	AAA	.	PASS	AF=0.7;AC=8;NH=2
+chr1	500	.	N	A	.	PASS	AF=0.2;AC=2;NH=0
+chr1	600	.	A	.	.	PASS	AF=0.9;AC=2;NH=0
+chr1	700	.	A	<DEL>	.	PASS	AF=0.4;AC=2;NH=0
+chr2	100	.	C	T	.	PASS	AF=3.4e+10;AC=100000000;NH=7
+chr2	101	.	C	T	.	RF	AF=.;AC=.;NH=7
+chrMT	50	.	G	A	.	PASS	AF=0.01;AC=1;NH=0
+X	10	.	T	C	.	PASS	AF=0.02;AC=2;NH=1

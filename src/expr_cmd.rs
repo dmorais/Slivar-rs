@@ -1,6 +1,7 @@
 //! The `expr` subcommand: filter and annotate variants with expressions.
 
 use crate::evaluator::{self, Config, Evaluator, NamedExpr};
+use crate::gnotate::Gnotater;
 use crate::{groups, impact, ped};
 use anyhow::{anyhow, bail, Context, Result};
 use clap::Args;
@@ -57,19 +58,53 @@ pub struct ExprArgs {
     pub gnotate: Vec<String>,
 }
 
-impl ExprArgs {
-    /// Options accepted on the command line but not implemented yet. Failing
-    /// here is deliberate: silently ignoring a filter or an annotation source
-    /// would write output that looks valid and is not.
-    fn unimplemented_options(&self) -> Vec<&'static str> {
-        let mut v = Vec::new();
-        if self.exclude.is_some() {
-            v.push("--exclude");
+/// Regions to skip (`--exclude`), keyed by chromosome without a `chr` prefix.
+#[derive(Default, Debug)]
+struct ExcludeRegions {
+    /// Per chromosome: all interval starts, sorted, and all ends, sorted.
+    by_chrom: std::collections::HashMap<String, (Vec<i64>, Vec<i64>)>,
+}
+
+fn strip_chr(name: &str) -> &str {
+    if name.len() > 3 && name.starts_with("chr") { &name[3..] } else { name }
+}
+
+impl ExcludeRegions {
+    /// Parse BED text: `chrom<TAB>start<TAB>end`, 0-based and half-open.
+    /// `track` and `#` lines are skipped; a line with fewer than three
+    /// columns is reported and skipped, as upstream does.
+    fn parse(text: &str) -> Result<Self> {
+        let mut out = ExcludeRegions::default();
+        for line in text.lines() {
+            if line.is_empty() || line.starts_with('#') || line.starts_with("track ") {
+                continue;
+            }
+            let cols: Vec<&str> = line.trim().splitn(4, '\t').collect();
+            if cols.len() < 3 {
+                eprintln!("[slivar] skipping bad bed line:{}", line.trim());
+                continue;
+            }
+            let start: i64 = cols[1].parse().with_context(|| format!("bad start in exclude BED line: {line}"))?;
+            let end: i64 = cols[2].parse().with_context(|| format!("bad end in exclude BED line: {line}"))?;
+            let entry = out.by_chrom.entry(strip_chr(cols[0]).to_string()).or_default();
+            entry.0.push(start);
+            entry.1.push(end);
         }
-        if !self.gnotate.is_empty() {
-            v.push("--gnotate");
+        for (starts, ends) in out.by_chrom.values_mut() {
+            starts.sort_unstable();
+            ends.sort_unstable();
         }
-        v
+        Ok(out)
+    }
+
+    /// True when any region overlaps the half-open interval [start, stop).
+    fn overlaps(&self, chrom: &str, start: i64, stop: i64) -> bool {
+        match self.by_chrom.get(strip_chr(chrom)) {
+            // Intervals starting before `stop`, minus those ending at or
+            // before `start`, is the number that overlap.
+            Some((starts, ends)) => starts.partition_point(|&s| s < stop) > ends.partition_point(|&e| e <= start),
+            None => false,
+        }
     }
 }
 
@@ -186,10 +221,10 @@ impl Counter {
 }
 
 pub fn run(args: &ExprArgs) -> Result<()> {
-    let todo = args.unimplemented_options();
-    if !todo.is_empty() {
-        bail!("not implemented yet in slivar-rs: {}", todo.join(", "));
-    }
+    let exclude = match &args.exclude {
+        Some(path) => Some(ExcludeRegions::parse(&read_maybe_gzipped(path)?)?),
+        None => None,
+    };
     if args.ped.is_none() && args.alias.is_none() && args.info.is_none() && args.gnotate.is_empty() {
         bail!("must specify either --ped or --alias");
     }
@@ -221,6 +256,11 @@ pub fn run(args: &ExprArgs) -> Result<()> {
         None => Vec::new(),
     };
 
+    let mut gnotaters = Vec::new();
+    for path in &args.gnotate {
+        gnotaters.push(Gnotater::open(path, quiet)?);
+    }
+
     // Named expressions; their INFO header lines are added in upstream's order.
     let mut seen = Vec::new();
     let trio = named(&args.trio, &mut seen)?;
@@ -233,7 +273,8 @@ pub fn run(args: &ExprArgs) -> Result<()> {
 
     // New INFO fields are declared on the reader's header, as upstream does,
     // so records can carry them without being re-mapped to another header.
-    let mut new_lines: Vec<String> = trio.iter().chain(&group).chain(&sample).chain(&family).map(|(name, expr)| info_line(name, expr, &args.vcf)).collect();
+    let mut new_lines: Vec<String> = gnotaters.iter().flat_map(|g| g.header_lines()).collect();
+    new_lines.extend(trio.iter().chain(&group).chain(&sample).chain(&family).map(|(name, expr)| info_line(name, expr, &args.vcf)));
 
     let mut descriptions: Vec<(String, String)> = Vec::new();
     let mut existing_info: Vec<String> = Vec::new();
@@ -288,6 +329,7 @@ pub fn run(args: &ExprArgs) -> Result<()> {
         impact_order,
     };
     let mut ev = Evaluator::new(samples, groups, gene_fields, config)?;
+    ev.gnotaters = gnotaters;
 
     let compile_all = |ev: &mut Evaluator, list: &[(String, String)]| -> Result<Vec<NamedExpr>> {
         list.iter().map(|(name, expr)| Ok(NamedExpr { name: name.clone(), program: ev.compile(expr)? })).collect()
@@ -340,6 +382,13 @@ pub fn run(args: &ExprArgs) -> Result<()> {
             reader.query(region)?;
         }
         while reader.read(&mut rec)? {
+            if let Some(exclude) = &exclude {
+                // Excluded variants are never written and never counted.
+                let chrom = rec.rid().and_then(|rid| rec.header().rid2name(rid).ok()).map(|c| String::from_utf8_lossy(c).into_owned()).unwrap_or_default();
+                if exclude.overlaps(&chrom, rec.pos(), rec.pos() + rec.rlen()) {
+                    continue;
+                }
+            }
             evaluated += 1;
             let mut any_pass = 0i64;
             for r in ev.evaluate(&mut rec, &mut nerrors)? {
@@ -391,6 +440,22 @@ pub fn run(args: &ExprArgs) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exclude_regions_are_half_open_and_ignore_chr_prefix() {
+        let ex = ExcludeRegions::parse("track name=x\n#comment\nchr1\t100\t200\tname\n1\t500\t501\nbad line\n2\t0\t10\n").unwrap();
+        // A SNV at 0-based position p covers [p, p + 1).
+        assert!(!ex.overlaps("1", 99, 100));
+        assert!(ex.overlaps("1", 100, 101));
+        assert!(ex.overlaps("chr1", 199, 200));
+        assert!(!ex.overlaps("1", 200, 201));
+        assert!(ex.overlaps("1", 500, 501));
+        // A deletion reaching into a region overlaps it.
+        assert!(ex.overlaps("1", 90, 101));
+        assert!(!ex.overlaps("3", 100, 101));
+        assert!(ex.overlaps("chr2", 5, 6));
+        assert!(ExcludeRegions::parse("1\tx\t5\n").is_err());
+    }
 
     #[test]
     fn bed_rows_become_one_based_regions() {

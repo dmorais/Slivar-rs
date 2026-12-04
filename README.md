@@ -4,19 +4,25 @@ A Rust port of [slivar](https://github.com/brentp/slivar) (MIT, Brent Pedersen).
 Goal: the `expr` subcommand first, with user functions written in JavaScript or
 Python compiled to a shared expression tree and evaluated natively.
 
-Status: milestone M2, after an independent review. `expr` evaluates `--info`,
-`--trio`, `--sample-expr`, `--group-expr` and `--family-expr`, loads function
-files with `--js`, supports `--region`, and writes the INFO annotations and
-summary table upstream writes.
+Status: milestone M3. Two subcommands work:
+
+- `expr` evaluates `--info`, `--trio`, `--sample-expr`, `--group-expr` and
+  `--family-expr`, loads function files with `--js`, annotates from gnotate
+  archives with `-g`, and supports `--region` and `--exclude`. It writes the
+  INFO annotations and summary table upstream writes.
+- `make-gnotate` builds gnotate archives from one or more VCFs.
 
 Checked against upstream slivar 0.3.4:
 
-- 62 of 62 golden cases match (VCF output, summary table, exit code).
+- 78 of 78 golden cases match (VCF output, summary table, exit code).
 - 493 of 525 JavaScript probes behave identically; the other 32 are listed
   with a reason in `tests/golden/js-probes-known-differences.txt`.
+- Archives written by `make-gnotate` have the same entries, byte for byte, as
+  upstream's for five source data sets (see `tests/gnotate.rs`), apart from
+  the two text entries that hold a version and a date. Upstream reads them
+  and produces identical annotations.
 
-Not implemented yet (the program exits with an error if you use them):
-`--gnotate`, `--exclude`, and the other five subcommands.
+Not implemented yet: the subcommands `compound-hets`, `tsv`, `duo-del`, `ddc`.
 
 ## Expression language
 
@@ -62,6 +68,12 @@ therefore does not load; a native `CSQs` built-in is planned.
   or back-references.
 - slivar-rs accepts some syntax upstream's engine rejects: arrow functions,
   `for...of`, template literals, `Array.includes`/`find`/`findIndex`.
+- `make-gnotate` with `sum`: upstream adds the first long allele (REF plus ALT
+  over 13 bases) of each chromosome to itself, doubling its value. slivar-rs
+  does not.
+- `make-gnotate -m`: upstream discards the message and stores only the date.
+  slivar-rs stores both. It also leaves no temporary files next to the
+  archive, and writes no archive at all when the run fails.
 
 ## Build and test
 

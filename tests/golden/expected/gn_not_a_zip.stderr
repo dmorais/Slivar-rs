@@ -1,0 +1,3 @@
+[slivar] 0 samples matched in VCF and PED to be evaluated
+[slivar] error opening tests/data/gnotate/src.vcf for annotation
+[slivar] failed to open gnotate file. please check path

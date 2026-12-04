@@ -1,0 +1,11 @@
+[slivar] 0 samples matched in VCF and PED to be evaluated
+[slivar] message for tests/data/gnotate/upstream-clinvar.zip:
+   > created on:2026-12-04
+[slivar tsv] warning! didn't find ANN in header in tests/data/gnotate/clinvar_20191007.vcf.gz trying other fields
+[slivar tsv] warning! didn't find ANN in header in tests/data/gnotate/clinvar_20191007.vcf.gz trying other fields
+[slivar tsv] warning! didn't find CSQ in header in tests/data/gnotate/clinvar_20191007.vcf.gz trying other fields
+[slivar tsv] warning! didn't find CSQ in header in tests/data/gnotate/clinvar_20191007.vcf.gz trying other fields
+[slivar tsv] warning! didn't find BCSQ in header in tests/data/gnotate/clinvar_20191007.vcf.gz trying other fields
+[slivar tsv] warning! didn't find BCSQ in header in tests/data/gnotate/clinvar_20191007.vcf.gz trying other fields
+[W::vcf_parse] Contig '1' is not defined in the header. (Quick workaround: index the file with tabix.)
+[slivar] Finished. evaluated 72 total variants and wrote 72 variants that passed your slivar expressions.
