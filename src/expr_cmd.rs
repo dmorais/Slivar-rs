@@ -60,7 +60,7 @@ pub struct ExprArgs {
 
 /// Regions to skip (`--exclude`), keyed by chromosome without a `chr` prefix.
 #[derive(Default, Debug)]
-struct ExcludeRegions {
+pub(crate) struct ExcludeRegions {
     /// Per chromosome: all interval starts, sorted, and all ends, sorted.
     by_chrom: std::collections::HashMap<String, (Vec<i64>, Vec<i64>)>,
 }
@@ -73,7 +73,7 @@ impl ExcludeRegions {
     /// Parse BED text: `chrom<TAB>start<TAB>end`, 0-based and half-open.
     /// `track` and `#` lines are skipped; a line with fewer than three
     /// columns is reported and skipped, as upstream does.
-    fn parse(text: &str) -> Result<Self> {
+    pub(crate) fn parse(text: &str) -> Result<Self> {
         let mut out = ExcludeRegions::default();
         for line in text.lines() {
             if line.is_empty() || line.starts_with('#') || line.starts_with("track ") {
@@ -101,7 +101,7 @@ impl ExcludeRegions {
     }
 
     /// True when any region overlaps the half-open interval [start, stop).
-    fn overlaps(&self, chrom: &str, start: i64, stop: i64) -> bool {
+    pub(crate) fn overlaps(&self, chrom: &str, start: i64, stop: i64) -> bool {
         match self.by_chrom.get(strip_chr(chrom)) {
             // Intervals starting before `stop`, minus those ending at or
             // before `start`, is the number that overlap.
@@ -116,7 +116,7 @@ fn env_set(name: &str) -> bool {
 }
 
 /// Read a text file that may be gzip or bgzip compressed.
-fn read_maybe_gzipped(path: &str) -> Result<String> {
+pub(crate) fn read_maybe_gzipped(path: &str) -> Result<String> {
     let bytes = std::fs::read(path).with_context(|| format!("couldn't open: {path}"))?;
     if bytes.starts_with(&[0x1f, 0x8b]) {
         let mut text = String::new();

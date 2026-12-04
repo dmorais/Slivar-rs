@@ -1,0 +1,7 @@
+#chrom	start	stop	n_supporting_sites	n_total_sites	kid_id	parent_id	kid_median_dp	parent_median_dp	hq_kid_hets	kid_hets	hq_parent_hets	hq_parent_hom_alts
+1	1754751	1800865	2	4	k0	m0	1.285	0.002	0	1	0	0
+1	203723	362754	3	7	k0	d0	1.890	0.924	0	4	0	1
+1	2205870	2368304	3	9	k0	d0	0.753	0.861	0	4	0	1
+1	2328249	2473000	2	9	k0b	m0	0.003	0.002	0	5	0	0
+3	933678	975969	2	5	k0b	m0	0.027	0.003	0	0	2	0
+3	270709	372172	2	10	k0b	d0	0.725	0.928	0	6	0	1

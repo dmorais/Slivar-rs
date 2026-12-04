@@ -160,3 +160,25 @@ tsv_non_string_sample_field|-c BCSQ -s DP --ped tests/data/ashk-trio.ped tests/d
 # from the M4 review
 ch_parent_not_in_vcf|-v tests/data/comphet/two-trios-one-dad-absent.vcf -p tests/data/comphet/two-trios-one-dad-absent.ped
 ch_record_without_gt|-v tests/data/comphet/record-without-gt.vcf -p tests/data/comphet/trio.ped
+# ---- M5: duo-del (names dd_*, table on stdout) ----
+dd_real_trio|-p tests/data/ashk-trio.ped -s 1 -S 1 tests/data/ashk-trio.vcf.gz
+dd_all_calls_99|-p tests/data/duo/duo99.ped -s 1 -S 1 tests/data/duo/duo99.vcf
+dd_all_calls_118|-p tests/data/duo/duo118.ped -s 1 -S 1 tests/data/duo/duo118.vcf
+dd_all_calls_195|-p tests/data/duo/duo195.ped -s 1 -S 1 tests/data/duo/duo195.vcf
+dd_defaults|-p tests/data/duo/duo99.ped tests/data/duo/duo99.vcf
+dd_min_sites_size|-p tests/data/duo/duo118.ped --min-sites 2 --min-size 20 tests/data/duo/duo118.vcf
+dd_affected_only|-p tests/data/duo/duo195.ped -s 1 -S 1 -a tests/data/duo/duo195.vcf
+dd_exclude|-p tests/data/duo/duo99.ped -s 1 -S 1 -x tests/data/duo/duo99-wide.bed tests/data/duo/duo99.vcf
+dd_gnotate|-p tests/data/ashk-trio.ped -s 1 -S 1 -g tests/data/gnotate/upstream-ashk.zip tests/data/ashk-trio.vcf.gz
+dd_no_ped|tests/data/duo/duo99.vcf
+dd_no_gq|-p tests/data/review/base.ped tests/data/review/base2.vcf
+# ---- M5: ddc (names ddc_*, data block of the HTML page) ----
+ddc_real_trio|--chrom 1 --info-fields QD,MQ,DB,FS,QUAL,DP --fmt-fields GQ,AB,DP tests/data/ashk-trio.vcf.gz tests/data/ashk-trio.ped
+ddc_real_trio_all|--chrom -3 --info-fields VQSLOD,NEGATIVE_TRAIN_SITE,POSITIVE_TRAIN_SITE --fmt-fields AB,GQ,RGQ tests/data/ashk-trio.vcf.gz tests/data/ashk-trio.ped
+ddc_other_chrom|--chrom 2 --fmt-fields AD tests/data/ashk-trio.vcf.gz tests/data/ashk-trio.ped
+ddc_default_chrom|--fmt-fields GQ tests/data/ashk-trio.vcf.gz tests/data/ashk-trio.ped
+ddc_trios_gq_from_pl|--chrom '*' --info-fields DB,DP --fmt-fields DP,GQ,AB,PL,AD tests/data/duo/trios10.vcf tests/data/duo/trios10.ped
+ddc_trios_flags|--chrom '*' --info-fields DB,DP --fmt-fields GQ tests/data/duo/trios5.vcf tests/data/duo/trios5.ped
+ddc_bad_info_field|--chrom 1 --info-fields NOPE --fmt-fields GQ tests/data/ashk-trio.vcf.gz tests/data/ashk-trio.ped
+ddc_string_fmt_field|--chrom 1 --fmt-fields PGT tests/data/ashk-trio.vcf.gz tests/data/ashk-trio.ped
+ddc_no_fmt_fields|--chrom 1 tests/data/ashk-trio.vcf.gz tests/data/ashk-trio.ped

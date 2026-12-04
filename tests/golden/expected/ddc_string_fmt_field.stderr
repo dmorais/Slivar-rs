@@ -1,0 +1,1 @@
+only float and integer types for supported for format fields. got:{ID:PGT, Number:1, Type:String, Description:"Physical phasing haplotype information, describing how the alternate alleles are phased in relation to one another", IDX:10}

@@ -1,0 +1,21 @@
+slivar duodel
+
+find denovo structural deletions in parent-child duos using non-transmission of SNPs
+    see: https://github.com/brentp/slivar/wiki/finding-deletions-in-parent-child-duos
+    
+
+Usage:
+  slivar duodel [options] [vcf]
+
+Arguments:
+  [vcf]            input SNP/indel VCF (default: /dev/stdin)
+
+Options:
+  -p, --ped=PED              required ped file describing the duos in the VCF
+  -g, --gnotate=GNOTATE      optional gnotate file to check for flagged variants to exclude
+  -s, --min-sites=MIN_SITES  minimum number of variants required to define a region (use 1 to output all putative deletions) (default: 3)
+  -S, --min-size=MIN_SIZE    minimum size in base-pairs of a region (default: 50)
+  -x, --exclude=EXCLUDE      path to BED file of exclude regions e.g. (LCRs or self-chains)
+  -a, --affected-only        only output DEL calls for affected kids
+  -h, --help                 Show this help
+

@@ -4,7 +4,7 @@ A Rust port of [slivar](https://github.com/brentp/slivar) (MIT, Brent Pedersen).
 Goal: the `expr` subcommand first, with user functions written in JavaScript or
 Python compiled to a shared expression tree and evaluated natively.
 
-Status: milestone M4. Four subcommands work:
+Status: milestone M5. All six upstream subcommands work:
 
 - `expr` evaluates `--info`, `--trio`, `--sample-expr`, `--group-expr` and
   `--family-expr`, loads function files with `--js`, annotates from gnotate
@@ -16,13 +16,20 @@ Status: milestone M4. Four subcommands work:
   `--allow-non-trios`.
 - `tsv` turns a filtered VCF into a table, one row per variant, sample and
   inheritance mode.
+- `duo-del` looks for de novo deletions in parent-child duos: runs of
+  confident SNP calls where the parent's allele did not reach the child.
+- `ddc` (data-driven cutoffs) writes an HTML page with the quality values of
+  inherited variants and Mendelian violations in up to four trios. The page
+  itself is upstream's.
 
 Checked against upstream slivar 0.3.4:
 
-- 125 of 125 golden cases match (VCF or table output, summary table, exit
-  code): 93 for `expr`, 21 for `compound-hets`, 11 for `tsv`. Pair ids and
-  record order of `compound-hets` are identical, including on a 2,340-variant
-  trio file.
+- 145 of 145 golden cases match (VCF or table output, summary table, exit
+  code): 93 for `expr`, 21 for `compound-hets`, 11 for `tsv`, 11 for
+  `duo-del`, 9 for `ddc`. Pair ids and record order of `compound-hets` are
+  identical, including on a 2,340-variant trio file.
+- `duo-del` and `ddc` were also compared on 300 and 250 random pedigrees and
+  VCFs; the only differences found are the ones listed below.
 - 525 JavaScript probes, each run as an `--info` filter and as a
   `--sample-expr`: 489 behave identically both ways; the other 36 are listed
   with their kind in `tests/golden/js-probes-known-differences.txt`.
@@ -31,7 +38,7 @@ Checked against upstream slivar 0.3.4:
   the two text entries that hold a version and a date. Upstream reads them
   and produces identical annotations.
 
-Not implemented yet: the subcommands `duo-del` and `ddc`.
+Not implemented yet: the Python front end.
 
 ## Expression language
 
@@ -96,6 +103,19 @@ therefore does not load; a native `CSQs` built-in is planned.
 - A malformed line in the VCF (blank line, bad POS, wrong number of sample
   columns): upstream `compound-hets` and `tsv` skip it and exit 0, although
   upstream `expr` stops. slivar-rs stops with an error in all three.
+- `duo-del` and a record without GT: upstream reuses the previous record's
+  genotypes; slivar-rs skips the record. A parent named in the pedigree but
+  absent from the VCF forms no duo.
+- `ddc` with more than four trios: upstream draws four at random, so two
+  runs differ. slivar-rs takes the first four in VCF order.
+- `ddc` and missing numbers: upstream writes `nan` (and `var trios = ];`
+  when there is no trio), which is not JavaScript, so the page does not load.
+  slivar-rs writes `NaN` and `[]`.
+- `ddc` allele balance and GQ-from-PL at sites with several alternate
+  alleles: upstream reads AD as two and PL as three values per sample.
+  slivar-rs reads the sample's own values. A record without GT is skipped.
+- `ddc` copies one upstream behaviour on purpose: a missing integer FORMAT
+  value appears in the page as -2147483648.
 - Copied from upstream on purpose, because other tools read these values:
   the `tsv` genotype column and `sample.alts` are the sum of allele indices
   (`1/2` gives 3); the `compound-hets` summary counts each pair twice; a

@@ -251,7 +251,7 @@ pub fn record_alts(rec: &Record, buffer: &mut FormatBuffer) -> Vec<i8> {
     }
 }
 
-fn filter_names(rec: &Record) -> String {
+pub fn filter_names(rec: &Record) -> String {
     unpack(rec);
     // SAFETY: after unpacking, `d.flt` holds `n_flt` filter ids.
     unsafe {

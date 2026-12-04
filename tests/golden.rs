@@ -101,15 +101,36 @@ fn family_labels(args: &[String]) -> Vec<String> {
 }
 
 /// The subcommand a case runs, from its name: `ch_*` is compound-hets,
-/// `tsv_*` is tsv, anything else is expr.
+/// `tsv_*` is tsv, `dd_*` is duo-del, `ddc_*` is ddc, anything else is expr.
 fn subcommand(name: &str) -> &'static str {
     if name.starts_with("ch_") {
         "compound-hets"
     } else if name.starts_with("tsv_") {
         "tsv"
+    } else if name.starts_with("ddc_") {
+        "ddc"
+    } else if name.starts_with("dd_") {
+        "duo-del"
     } else {
         "expr"
     }
+}
+
+/// The data block of a ddc page; the rest is a fixed template.
+fn ddc_data(html: &str) -> String {
+    let mut out = String::new();
+    let mut inside = false;
+    for line in html.lines() {
+        inside |= line.contains("var variant_infos = ");
+        if inside {
+            out.push_str(line);
+            out.push('\n');
+            if line.contains("</script>") {
+                break;
+            }
+        }
+    }
+    out
 }
 
 struct Run {
@@ -124,19 +145,28 @@ fn run_case(name: &str, args: &[String]) -> Run {
     fs::create_dir_all(&tmp).unwrap();
     let out_vcf = tmp.join("out.vcf");
     let summary = tmp.join("summary.txt");
-    let output = Command::new(env!("CARGO_BIN_EXE_slivar-rs"))
-        .current_dir(repo())
-        .arg(subcommand(name))
-        .args(args)
-        .arg("-o")
-        .arg(&out_vcf)
-        .env("SLIVAR_SUMMARY_FILE", &summary)
-        .envs(CASE_ENV.with(|m| m.borrow().get(name).cloned().unwrap_or_default()))
-        .output()
-        .unwrap();
+    let sub = subcommand(name);
+    let mut command = Command::new(env!("CARGO_BIN_EXE_slivar-rs"));
+    command.current_dir(repo()).arg(sub).args(args);
+    // duo-del writes its table to stdout and ddc writes a page; the others take -o.
+    match sub {
+        "duo-del" => {}
+        "ddc" => {
+            command.arg("--html").arg(&out_vcf);
+        }
+        _ => {
+            command.arg("-o").arg(&out_vcf).env("SLIVAR_SUMMARY_FILE", &summary);
+        }
+    }
+    let output = command.envs(CASE_ENV.with(|m| m.borrow().get(name).cloned().unwrap_or_default())).output().unwrap();
+    let written = match sub {
+        "duo-del" => Some(String::from_utf8_lossy(&output.stdout).into_owned()),
+        "ddc" => fs::read_to_string(&out_vcf).ok().map(|html| ddc_data(&html)),
+        _ => fs::read_to_string(&out_vcf).ok(),
+    };
     let run = Run {
         exit: output.status.code().unwrap_or(-1),
-        vcf: fs::read_to_string(&out_vcf).ok().filter(|s| !s.is_empty()),
+        vcf: written.filter(|s| !s.is_empty()),
         summary: fs::read_to_string(&summary).ok(),
         stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
     };
@@ -298,6 +328,29 @@ fn tsv_depths_are_correct_where_upstream_is_not() {
 fn tsv_skips_incomplete_consequence_entries() {
     let rows = tsv_rows("tests/data/comphet/bcsq-back-reference.vcf", "tsv_backref");
     assert_eq!(rows[0].last().unwrap(), "G1/missense/T1");
+}
+
+/// A missing QUAL or INFO value: upstream writes `nan`, which is not
+/// JavaScript and breaks the page. slivar-rs writes `NaN`.
+#[test]
+fn ddc_writes_missing_numbers_as_javascript_nan() {
+    let args = ["--chrom", "*", "--info-fields", "QUAL,DP", "--fmt-fields", "GQ", "tests/data/duo/trios10.vcf", "tests/data/duo/trios10.ped"].map(String::from);
+    let run = run_case("ddc_nan", &args);
+    assert_eq!(run.exit, 0, "{}", run.stderr);
+    let data = run.vcf.unwrap();
+    assert!(data.contains("QUAL:[NaN,NaN,1234.5"), "{}", &data[..300.min(data.len())]);
+    assert!(!data.contains("nan"));
+}
+
+/// A record without GT is skipped; upstream reuses the previous record's
+/// genotypes and counts one site more inside the call on chromosome 2.
+#[test]
+fn duo_del_skips_records_without_genotypes() {
+    let args = ["-p", "tests/data/duo/record-without-gt.ped", "-s", "1", "-S", "1", "tests/data/duo/record-without-gt.vcf"].map(String::from);
+    let run = run_case("dd_no_gt", &args);
+    assert_eq!(run.exit, 0, "{}", run.stderr);
+    let table = run.vcf.unwrap();
+    assert!(table.contains("2\t151501\t419343\t3\t15\tk1b\tm1\t0.863\t1.339\t0\t7\t0\t2\n"), "{table}");
 }
 
 /// The harness itself must notice a wrong answer: a deliberately altered

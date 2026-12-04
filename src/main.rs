@@ -1,6 +1,8 @@
 //! slivar-rs: a Rust port of slivar (https://github.com/brentp/slivar, MIT).
 
 mod comphet;
+mod ddc;
+mod duodel;
 mod engine;
 mod evaluator;
 mod expr_cmd;
@@ -35,6 +37,10 @@ enum Command {
     CompoundHets(comphet::CompHetArgs),
     /// convert a filtered VCF to a tab-separated-value spreadsheet for final examination
     Tsv(tsv::TsvArgs),
+    /// find large denovo deletions in parent-child duos using non-transmission from SNP VCF
+    DuoDel(duodel::DuoDelArgs),
+    /// data-driven cutoffs using mendelian violations and transmissions
+    Ddc(ddc::DdcArgs),
 }
 
 /// Stack for the thread that evaluates expressions. User functions may
@@ -54,6 +60,8 @@ fn main() {
             Command::MakeGnotate(args) => make_gnotate::run(&args),
             Command::CompoundHets(args) => comphet::run(&args),
             Command::Tsv(args) => tsv::run(&args),
+            Command::DuoDel(args) => duodel::run(&args),
+            Command::Ddc(args) => ddc::run(&args),
         })
         .expect("failed to start worker thread");
     let result = match worker.join() {

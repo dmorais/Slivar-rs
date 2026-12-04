@@ -1,0 +1,36 @@
+        var variant_infos = {float_tbl: {DP:[0,0,358,57,404,55,105,0,0,0,221,160,0,0,174,0,0,468,0,481,0,406,0,0,401,489,0,374,357,27,0,361,239,255,314,179,214,65,13,406,141,435,0,0,0,195,323,0,469,326,128,386,294,0,249,14,15,448,0,341,0,330,0,345,441,131,472,0,0,372,334,203,0,3,81]
+},
+bool_tbl: {"DB":[false,false,false,true,true,true,false,true,true,true,true,true,false,false,false,false,false,true,true,false,true,false,false,true,false,false,false,false,true,false,false,false,false,false,false,false,true,false,false,false,false,false,false,false,false,false,false,false,true,true,false,true,true,false,true,true,false,false,false,false,false,true,true,false,false,false,false,true,false,false,false,false,false,false,true]},
+variant_lengths: [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+filters: ["PASS","PASS","PASS","PASS","PASS","PASS","PASS","PASS","PASS","LowQ","PASS","PASS","PASS","PASS","PASS","PASS","PASS","PASS","PASS","PASS","PASS","PASS","PASS","PASS","PASS","PASS","LowQ","PASS","PASS","PASS","PASS","PASS","LowQ","LowQ","PASS","PASS","PASS","PASS","PASS","PASS","PASS","PASS","PASS","PASS","PASS","LowQ","PASS","PASS","PASS","PASS","PASS","PASS","PASS","PASS","PASS","PASS","PASS","PASS","PASS","PASS","PASS","PASS","PASS","PASS","PASS","PASS","PASS","PASS","PASS","PASS","PASS","PASS","PASS","LowQ","PASS"],
+violations: [true,false,false,false,true,false,false,false,true,false,true,false,false,false,false,false,false,true,false,false,false,false,true,false,false,true,false,true,false,false,true,true,false,false,false,false,true,true,true,true,true,true,false,true,false,false,false,false,false,true,true,false,false,false,false,true,true,false,false,false,false,true,false,true,true,true,false,true,false,true,false,false,false,false,true]
+};
+        var trios = [{sample_id: "k1",
+tbl: {AB:[0.5,0.5,0.5,0,0.5,0.5,0.5,0.5,0.5,0.5,0,0.5,1,0,0.5,0,0.5,0.5,0.5,1,1,1,0.5,0.5,1,0.5,0.5,0.5,1,0.625],
+PL:[130,193,126],
+AD:[35000,40,0,15,15,8,30,15,0,15,30,5,0,15,40,40,8,35000,40,4,40,15,0,30,19,0,4,8,20,4],
+GQ:[-2147483648,5,19,19,19,5,-2147483648,-2147483648,-2147483648,5,5,19,-2147483648,-2147483648,19,5,-2147483648,19,50,20,99,19,-2147483648,20,-2147483648,19,-2147483648,50,19,99],
+DP:[8,30,30]
+},
+violations: [false,true,false,false,true,false,false,false,false,false,false,false,true,true,false,true,false,false,false,true,true,true,false,false,true,false,true,false,true,false],
+variant_idxs: [2,4,5,7,10,11,14,18,20,23,24,29,37,38,41,43,44,46,47,49,50,55,57,60,61,66,67,68,69,73]
+},{sample_id: "k0",
+tbl: {AB:[0.5,0.5,0.5,0.5,1,0.5,1,0.5,0.673,1,0,0.5,0.5,0.5,0.5,1,0,0.5,0.5,0.5,0.5,0,0.5,0.5,0.5,0.304,1,0.5,1,0.5,1,0.5,0.5],
+PL:[150,167,121,115],
+AD:[0,40,35000,0,18,0,11,30,20,8,15,4,12,0,0,0,70000,15,32,15,30,0,15,35000,0,20,30,0,35000,15,35000,0,17],
+GQ:[-2147483648,-2147483648,19,-2147483648,-2147483648,-2147483648,-2147483648,-2147483648,50,-2147483648,99,19,99,-2147483648,-2147483648,50,50,19,19,5,-2147483648,5,-2147483648,50,19,19,50,20,-2147483648,50,19,-2147483648,-2147483648],
+DP:[30,8,40,30]
+},
+violations: [false,true,false,false,true,false,true,true,false,true,true,false,false,true,true,true,true,false,false,false,false,false,false,false,false,false,true,false,true,true,true,false,false],
+variant_idxs: [3,8,9,12,17,19,22,27,28,30,31,32,33,36,39,40,41,42,45,48,49,51,53,57,58,59,61,62,63,64,65,71,72]
+},{sample_id: "k1b",
+tbl: {AB:[0.5,0.404,0.5,0.5,0,0.846,0.5,0.5,0.5,0.5,0.5,0.5,1,0.5,0.5,0.5,0.5,0.333,0.5,0.5,0,0.565,0.5,0.5,0.093,0.5,0.5,0.5,0.459,0.5,0.5,0.5,0.5,0.5,0.5,0.5,1],
+PL:[166,3,182,44,99],
+AD:[4,0,15,35000,30,15,15,15,0,30,15,8,27,70000,30,4,40,0,0,40,0,35000,4,40,30,40,5,30,0,4,30,15,15,4,40,30,0],
+GQ:[20,19,5,5,19,99,5,-2147483648,-2147483648,19,99,-2147483648,5,19,5,50,-2147483648,-2147483648,5,-2147483648,-2147483648,-2147483648,-2147483648,20,20,-2147483648,5,19,5,19,-2147483648,19,-2147483648,50,19,20,19],
+DP:[40,30,30,30,30]
+},
+violations: [true,false,true,false,false,false,false,false,false,false,false,false,true,false,false,false,false,false,false,false,true,false,false,true,true,false,false,false,true,false,true,false,true,false,true,false,true],
+variant_idxs: [0,1,4,5,6,11,13,14,15,16,20,21,25,26,28,29,30,34,35,37,38,41,44,49,50,52,54,55,56,60,61,66,67,68,69,70,74]
+}];
+    </script>
