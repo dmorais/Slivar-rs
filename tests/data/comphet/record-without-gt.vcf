@@ -1,0 +1,15 @@
+##fileformat=VCFv4.2
+##contig=<ID=1,length=1000000>
+##contig=<ID=2,length=1000000>
+##FORMAT=<ID=GT,Number=1,Type=String,Description="">
+##FORMAT=<ID=AD,Number=R,Type=Integer,Description="">
+##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="">
+##INFO=<ID=kids,Number=.,Type=String,Description="">
+##INFO=<ID=AF,Number=A,Type=Float,Description="">
+##INFO=<ID=DP,Number=1,Type=Integer,Description="">
+##INFO=<ID=FL,Number=0,Type=Flag,Description="">
+##INFO=<ID=BCSQ,Number=.,Type=String,Description="Local consequence annotation from BCFtools/csq. Format: '[*]consequence|gene|transcript|biotype[|strand|amino_acid_change|dna_change]'">
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	kid	dad	mom
+1	100	.	A	T	.	.	BCSQ=missense|G1|T1|pc	GT	0/1	0/1	0/0
+1	200	.	A	T	.	.	BCSQ=missense|G1|T1|pc	GQ	5	6	7
+1	300	.	A	T	.	.	BCSQ=missense|G1|T1|pc	GT	0/1	0/0	0/1

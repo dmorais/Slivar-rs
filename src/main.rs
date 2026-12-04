@@ -42,7 +42,11 @@ enum Command {
 pub const EVAL_STACK_BYTES: usize = 256 * 1024 * 1024;
 
 fn main() {
-    let cli = Cli::parse();
+    // Usage errors exit with 1, as upstream does (clap's own choice is 2).
+    let cli = Cli::try_parse().unwrap_or_else(|e| {
+        let _ = e.print();
+        std::process::exit(i32::from(e.use_stderr()))
+    });
     let worker = std::thread::Builder::new()
         .stack_size(EVAL_STACK_BYTES)
         .spawn(move || match cli.command {

@@ -124,3 +124,5 @@ tsv_no_sample_field
 tsv_bad_info_field
 tsv_bad_csq_column
 tsv_non_string_sample_field
+ch_parent_not_in_vcf
+ch_record_without_gt

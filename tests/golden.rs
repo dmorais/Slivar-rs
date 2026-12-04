@@ -267,6 +267,39 @@ fn tsv_without_csq_field_lines_up_with_its_header() {
     }
 }
 
+fn tsv_rows(vcf: &str, name: &str) -> Vec<Vec<String>> {
+    let args = ["-s", "kids", "-c", "BCSQ", "-i", "AF", "--ped", "tests/data/comphet/trio.ped", vcf].map(String::from);
+    let run = run_case(name, &args);
+    assert_eq!(run.exit, 0, "{}", run.stderr);
+    run.vcf.unwrap().lines().skip(1).map(|l| l.split('\t').map(String::from).collect()).collect()
+}
+
+/// Depth, allele balance and GQ where upstream prints wrong numbers
+/// (README, known differences): one AD value per allele, `.` for missing.
+#[test]
+fn tsv_depths_are_correct_where_upstream_is_not() {
+    let rows = tsv_rows("tests/data/comphet/depth-corner-cases.vcf", "tsv_depths");
+    let cells = |r: usize| (rows[r][3].as_str(), rows[r][8].as_str(), rows[r][9].as_str(), rows[r][10].as_str());
+    // Three alleles: AD kid 10,5,7; dad 100,0,50; mom 20,30,0.
+    assert_eq!(cells(0), ("1:100:A:T,G", "22,150,50", "0.545455,0.333333,0.6", "30.0,40.0,50.0"));
+    // Dad has neither AD nor GQ.
+    assert_eq!(cells(3), ("1:200:A:T", "15,.,9", "0.333333,.,1", "30.0,.,7.0"));
+    // No sample has AD.
+    assert_eq!(cells(5), ("1:300:A:T", ".,.,.", ".,.,.", "30.0,1.0,7.0"));
+    // No GT: genotype is unknown, depths are still reported.
+    assert_eq!((rows[6][4].as_str(), rows[6][8].as_str()), (".,.,.", "7,10,12"));
+    // A negative NaN prints as upstream prints it.
+    assert_eq!(rows[7][5], "nan");
+}
+
+/// bcftools csq writes `@position` for a consequence described at another
+/// record. Upstream crashes on it; slivar-rs leaves the entry out.
+#[test]
+fn tsv_skips_incomplete_consequence_entries() {
+    let rows = tsv_rows("tests/data/comphet/bcsq-back-reference.vcf", "tsv_backref");
+    assert_eq!(rows[0].last().unwrap(), "G1/missense/T1");
+}
+
 /// The harness itself must notice a wrong answer: a deliberately altered
 /// expression has to produce a difference from the recorded upstream output.
 #[test]

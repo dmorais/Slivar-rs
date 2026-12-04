@@ -8,7 +8,7 @@ use crate::vcfio::{FormatBuffer, VcfReader, VcfWriter};
 use anyhow::{bail, Context, Result};
 use clap::Args;
 use rust_htslib::bcf::Record;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 const DEFAULT_SKIP: &str = "splice_region,intergenic_region,intron,non_coding_transcript,non_coding,upstream_gene,downstream_gene,non_coding_transcript_exon,NMD_transcript,5_prime_UTR,3_prime_UTR";
 
@@ -77,14 +77,16 @@ fn is_compound_het(kid: &Kid, a: &[i8], b: &[i8], allow_non_trios: bool) -> Resu
         return Ok(false);
     }
     // A single het among the parents across both sites: only a de novo fits.
-    if a[dad] + a[mom] + b[dad] + b[mom] == 1 {
+    // Sums wrap as upstream's 8-bit arithmetic does (allele indices can be large).
+    let sum = |x: i8, y: i8| x.wrapping_add(y);
+    if sum(sum(a[dad], a[mom]), sum(b[dad], b[mom])) == 1 {
         return Ok((denovo(kid.i, dad, mom, a) && inherited(kid.i, dad, mom, b)) || (denovo(kid.i, dad, mom, b) && inherited(kid.i, dad, mom, a)));
     }
-    if a[dad] + a[mom] != 1 || b[dad] + b[mom] != 1 {
+    if sum(a[dad], a[mom]) != 1 || sum(b[dad], b[mom]) != 1 {
         return Ok(false);
     }
     // One het parent at each site: they must be different parents.
-    Ok(a[dad] + b[dad] == 1 && a[mom] + b[mom] == 1)
+    Ok(sum(a[dad], b[dad]) == 1 && sum(a[mom], b[mom]) == 1)
 }
 
 /// Samples to test: those with both parents named in the pedigree, plus, with
@@ -152,6 +154,7 @@ fn listed_samples(rec: &Record, sample_fields: &[String]) -> HashSet<String> {
 #[derive(Default)]
 struct GeneTable {
     genes: Vec<(String, Vec<usize>)>,
+    by_name: HashMap<String, usize>,
     records: Vec<Record>,
 }
 
@@ -159,9 +162,12 @@ impl GeneTable {
     fn add(&mut self, gene: &str, rec: &Record) {
         self.records.push(rec.clone());
         let index = self.records.len() - 1;
-        match self.genes.iter_mut().find(|(g, _)| g == gene) {
-            Some((_, list)) => list.push(index),
-            None => self.genes.push((gene.to_string(), vec![index])),
+        match self.by_name.get(gene) {
+            Some(&g) => self.genes[g].1.push(index),
+            None => {
+                self.by_name.insert(gene.to_string(), self.genes.len());
+                self.genes.push((gene.to_string(), vec![index]));
+            }
         }
     }
 }
@@ -180,7 +186,7 @@ impl Caller<'_> {
     /// Call compound hets in every gene of one chromosome and return the
     /// records to write, sorted by position.
     fn call(&mut self, table: GeneTable) -> Result<Vec<Record>> {
-        let GeneTable { genes, mut records } = table;
+        let GeneTable { genes, mut records, .. } = table;
         let mut found_keys: HashSet<String> = HashSet::new();
         let mut found: Vec<usize> = Vec::new();
         let filtering = !self.sample_fields.is_empty();
@@ -203,6 +209,11 @@ impl Caller<'_> {
                     continue;
                 }
                 let a = record_alts(&records[variants[ai]], &mut self.buffer);
+                if a.is_empty() {
+                    // No GT in this record: it cannot be part of a pair.
+                    eprintln!("[slivar compound-het] warning: {} has no genotypes; skipping it", keys[ai]);
+                    continue;
+                }
                 alts[ai] = Some(a.clone());
                 for (k, kid) in self.kids.iter().enumerate() {
                     if filtering && !samples[ai].contains(&kid.id) {
@@ -215,10 +226,11 @@ impl Caller<'_> {
                         continue;
                     }
                     if !self.allow_non_trios {
-                        let (Some(dad), Some(mom)) = (kid.dad, kid.mom) else {
-                            bail!("sample {} needs both parents in the VCF (or use --allow-non-trios)", kid.id);
-                        };
-                        let parent_alleles = a[mom] + a[dad];
+                        // A parent named in the pedigree but absent from the VCF counts
+                        // as 0 here, as upstream does; the run stops only if this kid is
+                        // het at both variants of a pair (see is_compound_het).
+                        let of = |parent: Option<usize>| parent.map_or(0, |i| a[i]);
+                        let parent_alleles = of(kid.mom).wrapping_add(of(kid.dad));
                         if parent_alleles != 0 && parent_alleles != 1 {
                             continue;
                         }
@@ -229,7 +241,7 @@ impl Caller<'_> {
                         }
                         // A variant skipped above (no listed samples) has no cached genotypes.
                         let Some(b) = alts[bi].as_ref() else { continue };
-                        if b.len() <= kid.i || !is_compound_het(kid, &a, b, self.allow_non_trios)? {
+                        if b.is_empty() || !is_compound_het(kid, &a, b, self.allow_non_trios)? {
                             continue;
                         }
                         for (x, key) in [(variants[ai], &keys[ai]), (variants[bi], &keys[bi])] {

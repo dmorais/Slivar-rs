@@ -19,8 +19,8 @@ Status: milestone M4. Four subcommands work:
 
 Checked against upstream slivar 0.3.4:
 
-- 123 of 123 golden cases match (VCF or table output, summary table, exit
-  code): 93 for `expr`, 19 for `compound-hets`, 11 for `tsv`. Pair ids and
+- 125 of 125 golden cases match (VCF or table output, summary table, exit
+  code): 93 for `expr`, 21 for `compound-hets`, 11 for `tsv`. Pair ids and
   record order of `compound-hets` are identical, including on a 2,340-variant
   trio file.
 - 525 JavaScript probes, each run as an `--info` filter and as a
@@ -70,8 +70,36 @@ therefore does not load; a native `CSQs` built-in is planned.
   which counts as an expression error (the run stops if more than 20% of
   variants error after the first 1,000).
 - `tsv` without `-c`: upstream writes two empty cells after the INFO columns
-  and one at the end of each row, so the values sit two columns to the right
-  of their headers. slivar-rs writes rows that line up with the header.
+  and trailing empty cells (one, plus one per `-g` file), so the values sit
+  two columns to the right of their headers. slivar-rs writes rows that line
+  up with the header.
+- `tsv` depth and allele balance. Upstream reads AD as two values per sample,
+  so at a site with several alternate alleles every sample after the first
+  gets numbers from its neighbours; a missing AD prints as depth 1 or
+  -2147483648 and balance -2.14748e+09. slivar-rs reads one value per allele:
+  depth is the sum over all alleles, allele balance is the share of reads on
+  any alternate allele, and a sample without AD gets `.`. At sites with one
+  alternate allele and AD present the two programs agree.
+- `tsv` GQ. Upstream prints -2147483648.0 for a missing GQ and `.` for every
+  GQ declared as Float. slivar-rs prints `.` for missing values and the value
+  otherwise.
+- `tsv` and a record without GT: upstream prints leftover numbers in the
+  genotype column, slivar-rs prints `.`.
+- `tsv` and consequence entries that lack the gene or consequence column
+  (bcftools csq writes `@position` back-references): upstream crashes or
+  runs out of memory. slivar-rs leaves such entries out, as `compound-hets`
+  does in both programs.
+- `tsv` with the same `--csq-column` twice: upstream names it twice in the
+  header and writes the value once; slivar-rs writes it twice.
+- `compound-hets` and a record without GT: upstream uses leftover genotypes.
+  slivar-rs skips the record with a warning.
+- A malformed line in the VCF (blank line, bad POS, wrong number of sample
+  columns): upstream `compound-hets` and `tsv` skip it and exit 0, although
+  upstream `expr` stops. slivar-rs stops with an error in all three.
+- Copied from upstream on purpose, because other tools read these values:
+  the `tsv` genotype column and `sample.alts` are the sum of allele indices
+  (`1/2` gives 3); the `compound-hets` summary counts each pair twice; a
+  variant in two genes is written once, with the pairs of one gene only.
 - Pedigree files separated by spaces: upstream requires tabs and stops.
   slivar-rs accepts spaces when a line has no tab.
 - Warning and error messages on stderr are similar but not identical.

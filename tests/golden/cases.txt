@@ -157,3 +157,6 @@ tsv_no_sample_field|-c BCSQ --ped tests/data/ashk-trio.ped tests/data/comphet/wi
 tsv_bad_info_field|-c BCSQ -s denovo -i NOT_THERE --ped tests/data/ashk-trio.ped tests/data/comphet/with-bcsq.vcf
 tsv_bad_csq_column|-c BCSQ --csq-column nope -s denovo --ped tests/data/ashk-trio.ped tests/data/comphet/with-bcsq.vcf
 tsv_non_string_sample_field|-c BCSQ -s DP --ped tests/data/ashk-trio.ped tests/data/comphet/with-bcsq.vcf
+# from the M4 review
+ch_parent_not_in_vcf|-v tests/data/comphet/two-trios-one-dad-absent.vcf -p tests/data/comphet/two-trios-one-dad-absent.ped
+ch_record_without_gt|-v tests/data/comphet/record-without-gt.vcf -p tests/data/comphet/trio.ped

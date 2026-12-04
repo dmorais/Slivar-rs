@@ -86,6 +86,45 @@ fn gene_info(csqs: &str, layout: &CsqLayout, just_gene: bool) -> Vec<String> {
     out
 }
 
+/// The consequence entries that have both a gene and a consequence column.
+/// Shorter ones (bcftools writes `@position` back-references) are dropped,
+/// as `compound-hets` does.
+fn complete_entries(csqs: &str, fields: &GeneFields) -> String {
+    let needed = fields.gene.max(fields.consequence);
+    csqs.split(',').filter(|e| e.split('|').count() > needed).collect::<Vec<_>>().join(",")
+}
+
+/// Per sample: (reads in total, reads supporting any alternate allele), from
+/// an AD vector with one value per allele. `None` where AD is missing.
+fn sample_depths(ad: &[i32], n_samples: usize) -> Vec<Option<(i64, i64)>> {
+    if n_samples == 0 || ad.is_empty() || !ad.len().is_multiple_of(n_samples) {
+        return Vec::new();
+    }
+    // htslib marks a missing value with i32::MIN and the end of a short vector with i32::MIN + 1.
+    let present = |v: i32| v > i32::MIN + 1;
+    ad.chunks(ad.len() / n_samples)
+        .map(|values| {
+            if !values.first().is_some_and(|&r| present(r)) {
+                return None;
+            }
+            let total: i64 = values.iter().filter(|&&v| present(v)).map(|&v| i64::from(v)).sum();
+            Some((total, total - i64::from(values[0])))
+        })
+        .collect()
+}
+
+/// GQ per sample, whether the header declares it Integer or Float.
+fn types_gq(buffer: &mut FormatBuffer, rec: &Record) -> Option<Vec<Option<f32>>> {
+    if let Some(v) = buffer.integers(rec, "GQ") {
+        return Some(v.iter().map(|&x| (x > i32::MIN + 1).then_some(x as f32)).collect());
+    }
+    // Missing floats are the two NaN patterns htslib reserves.
+    buffer.floats(rec, "GQ").map(|v| v.iter().map(|&x| (!matches!(x.to_bits(), 0x7F80_0001 | 0x7F80_0002)).then_some(x)).collect())
+}
+
+/// Per-sample genotype (alts), depths (total, alternate) and GQ of one record.
+type Decoded = (Vec<i8>, Vec<Option<(i64, i64)>>, Vec<Option<f32>>);
+
 /// A trio of values for (sample, dad, mom); `.` where a parent is absent.
 /// Leading and trailing commas are trimmed, as upstream does.
 fn trio_column(sample: &Sample, me: usize, value: impl Fn(usize) -> Option<String>) -> String {
@@ -111,7 +150,8 @@ fn info_column(rec: &Record, field: &str, types: &HashMap<String, String>) -> St
             _ => ".".to_string(),
         },
         Some("Float") => match rec.info(tag).float() {
-            Ok(Some(v)) => v.iter().map(|&x| c_g(f64::from(x), 6)).collect::<Vec<_>>().join(","),
+            // A NaN prints without its sign, as upstream.
+            Ok(Some(v)) => v.iter().map(|&x| if x.is_nan() { "nan".to_string() } else { c_g(f64::from(x), 6) }).collect::<Vec<_>>().join(","),
             _ => ".".to_string(),
         },
         Some("Flag") => {
@@ -220,15 +260,18 @@ pub fn run(args: &TsvArgs) -> Result<()> {
     let mut buffer = FormatBuffer::default();
     let mut rec = reader.empty_record();
     while reader.read(&mut rec)? {
-        // Genotypes, AD and GQ are decoded once per variant, on first need.
-        let mut decoded: Option<(Vec<i8>, Vec<i32>, Vec<f32>)> = None;
+        // Genotypes, depths and GQ are decoded once per variant, on first need.
+        let mut decoded: Option<Decoded> = None;
         for field in &args.sample_field {
             let Some(listed) = info_string(&rec, field) else { continue };
             if decoded.is_none() {
                 let alts = record_alts(&rec, &mut buffer);
-                let ad = buffer.integers(&rec, "AD").unwrap_or_default();
-                // Upstream shows GQ only when it is stored as an integer.
-                let gq: Vec<f32> = buffer.integers(&rec, "GQ").map(|v| v.iter().map(|&x| x as f32).collect()).unwrap_or_default();
+                let n = samples.len();
+                let ad = buffer.integers(&rec, "AD").map(|v| sample_depths(&v, n)).unwrap_or_default();
+                let gq = match types_gq(&mut buffer, &rec) {
+                    Some(v) if v.len() == n => v,
+                    _ => Vec::new(),
+                };
                 decoded = Some((alts, ad, gq));
             }
             let (alts, ad, gq) = decoded.as_ref().expect("decoded above");
@@ -257,12 +300,12 @@ pub fn run(args: &TsvArgs) -> Result<()> {
                     line.push(info_column(&rec, f, &types));
                 }
 
-                let csqs = layout.as_ref().and_then(|l| info_string(&rec, &l.fields.csq_field));
+                let csqs = layout.as_ref().and_then(|l| info_string(&rec, &l.fields.csq_field).map(|c| complete_entries(&c, &l.fields)));
                 let mut genes: Vec<String> = Vec::new();
                 if let Some(l) = &layout {
                     genes = csqs.as_deref().map(|c| gene_info(c, l, true)).unwrap_or_default();
                     line.push(genes.join(";"));
-                    line.push(match csqs.as_deref() {
+                    line.push(match csqs.as_deref().filter(|c| !c.is_empty()) {
                         Some(c) => {
                             let h = impact::highest_impact(c, &l.fields, &impact_order, |m| eprintln!("{m}"));
                             format!("{:02}_{}", h.order, h.impact)
@@ -271,16 +314,10 @@ pub fn run(args: &TsvArgs) -> Result<()> {
                     });
                 }
 
-                // AD is read as two values per sample (REF, ALT), as upstream does.
-                let ad_pair = |i: usize| -> Option<(i32, i32)> { Some((*ad.get(2 * i)?, *ad.get(2 * i + 1)?)) };
-                line.push(trio_column(sample, si, |i| if ad.is_empty() { None } else { ad_pair(i).map(|(r, a)| (r + a).to_string()) }));
-                line.push(trio_column(sample, si, |i| {
-                    if ad.is_empty() {
-                        return None;
-                    }
-                    ad_pair(i).map(|(r, a)| c_g(f64::from(a as f32 / (r + a).max(1) as f32), 6))
-                }));
-                line.push(trio_column(sample, si, |i| if gq.is_empty() { None } else { gq.get(i).map(|&g| nim_float(g)) }));
+                let depths = |i: usize| ad.get(i).copied().flatten();
+                line.push(trio_column(sample, si, |i| depths(i).map(|(total, _)| total.to_string())));
+                line.push(trio_column(sample, si, |i| depths(i).map(|(total, alt)| c_g(f64::from(alt as f32 / total.max(1) as f32), 6))));
+                line.push(trio_column(sample, si, |i| gq.get(i).copied().flatten().map(nim_float)));
 
                 if let Some(l) = &layout {
                     line.push(csqs.as_deref().map(|c| gene_info(c, l, false).join(";")).unwrap_or_default());
@@ -333,6 +370,24 @@ mod tests {
         assert_eq!(trio_column(&s[1], 1, |i| Some(i.to_string())), "1,.,.");
         assert_eq!(trio_column(&s[0], 0, |_| None), ".,.,.");
         assert_eq!(trio_column(&s[0], 0, |i| Some(if i == 1 { "x".to_string() } else { String::new() })), "x");
+    }
+
+    #[test]
+    fn depths_use_one_value_per_allele() {
+        let (missing, end) = (i32::MIN, i32::MIN + 1);
+        // Three alleles, three samples.
+        assert_eq!(sample_depths(&[10, 5, 7, 100, 0, 50, 20, 30, 0], 3), vec![Some((22, 12)), Some((150, 50)), Some((50, 30))]);
+        // A sample without AD, written as `.`.
+        assert_eq!(sample_depths(&[10, 5, missing, end, 0, 9], 3), vec![Some((15, 5)), None, Some((9, 9))]);
+        assert_eq!(sample_depths(&[missing, missing], 2), vec![None, None]);
+        assert!(sample_depths(&[1, 2, 3], 2).is_empty());
+    }
+
+    #[test]
+    fn incomplete_consequence_entries_are_dropped() {
+        let l = layout(vec![]);
+        assert_eq!(complete_entries("missense|G1|T1|pc,@599", &l.fields), "missense|G1|T1|pc");
+        assert_eq!(complete_entries("@599", &l.fields), "");
     }
 
     #[test]

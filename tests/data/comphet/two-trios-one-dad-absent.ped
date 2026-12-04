@@ -1,0 +1,6 @@
+f1	kid	dad	mom	1	2
+f1	dad	0	0	1	1
+f1	mom	0	0	2	1
+f2	k2	d2	m2	1	2
+f2	d2	0	0	1	1
+f2	m2	0	0	2	1
