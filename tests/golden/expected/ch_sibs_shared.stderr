@@ -1,0 +1,7 @@
+[W::bcf_hdr_check_sanity] PL should be declared as Number=G
+[slivar tsv] warning! didn't find ANN in header in tests/data/comphet/comphet-test-case.vcf trying other fields
+[slivar compound-het] WARNING: no sample fields specified, using only genotypes to call compound hets
+[slivar compound-het] WARNING: no sample fields specified, using only genotypes to call compound hets
+[slivar compound-het] WARNING: no sample fields specified, using only genotypes to call compound hets
+[slivar compound-het] WARNING: no sample fields specified, using only genotypes to call compound hets
+[slivar compound-hets] wrote 2 variants that were part of a compound het.

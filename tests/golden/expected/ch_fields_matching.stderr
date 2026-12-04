@@ -1,0 +1,4 @@
+[slivar tsv] warning! didn't find ANN in header in tests/data/comphet/comphet.vcf trying other fields
+[slivar tsv] warning! didn't find CSQ in header in tests/data/comphet/comphet.vcf trying other fields
+[slivar tsv] warning! didn't find CSQ in header in tests/data/comphet/comphet.vcf trying other fields
+[slivar compound-hets] wrote 9 variants that were part of a compound het.

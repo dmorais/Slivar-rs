@@ -1,0 +1,2 @@
+tsv.nim(150)             set_csq_fields
+Error: unhandled exception: [slivar] requested csq column 'nope' not found in @["CONSEQUENCE", "GENE", "TRANSCRIPT", "BIOTYPE", "STRAND", "AMINO_ACID_CHANGE", "DNA_CHANGE"] [KeyError]

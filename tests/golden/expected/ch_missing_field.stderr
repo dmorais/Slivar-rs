@@ -1,0 +1,5 @@
+[slivar tsv] warning! didn't find ANN in header in tests/data/comphet/ashk-filtered.vcf trying other fields
+[slivar tsv] warning! didn't find CSQ in header in tests/data/comphet/ashk-filtered.vcf trying other fields
+[slivar tsv] warning! didn't find CSQ in header in tests/data/comphet/ashk-filtered.vcf trying other fields
+[slivar compound-hets] wrote 0 variants that were part of a compound het.
+[slvar compound-hets] WARNING!!! no variants had any of the requested fields; unable to call compound hets!

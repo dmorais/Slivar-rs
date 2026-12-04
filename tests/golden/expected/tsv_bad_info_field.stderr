@@ -1,0 +1,2 @@
+vcf.nim(161)             get
+Error: unhandled exception: NOT_THERE not found in header [KeyError]

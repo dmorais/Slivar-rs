@@ -1,0 +1,2 @@
+[pedfile] VCF samples: HG004 not found in pedigree file
+[slivar] no trios found for tests/data/comphet/two-singletons.ped with tests/data/comphet/ashk-filtered.vcf

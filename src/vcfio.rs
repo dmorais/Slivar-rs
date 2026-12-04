@@ -87,6 +87,23 @@ impl VcfReader {
         }
     }
 
+    /// INFO fields declared in the header as (id, Type, Description).
+    pub fn info_declarations(&self) -> Vec<(String, String, String)> {
+        use rust_htslib::bcf::header::HeaderRecord;
+        self.header
+            .header_records()
+            .into_iter()
+            .filter_map(|rec| match rec {
+                HeaderRecord::Info { values, .. } => Some((
+                    values.get("ID")?.clone(),
+                    values.get("Type").cloned().unwrap_or_default(),
+                    values.get("Description").map(|d| d.trim_matches('"').to_string()).unwrap_or_default(),
+                )),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Decode only these samples from now on; an empty list drops them all.
     /// Must be called before the first record is read.
     pub fn set_samples(&mut self, ids: &[&str]) -> Result<()> {

@@ -123,3 +123,37 @@ rv3_no_report_all@SLIVAR_NO_REPORT_ALL=1|--pass-only -v tests/data/ashk-trio.vcf
 rv3_report_all|--pass-only -v tests/data/ashk-trio.vcf.gz --ped tests/data/two-families.ped --family-expr "allhet:fam.every(function(s) { return s.het && s.GQ >= 99 })"
 rv3_non_strict@SLIVAR_NO_ATTRIBUTE_CHECKING=1|-v tests/data/ashk-trio.vcf.gz --ped tests/data/ashk-trio.ped --pass-only --trio "m:kid.NOPE === undefined && kid.het && INFO.NOT_THERE === undefined && !(kid.MISSING > 3)"
 rv3_strict_same_expr|-v tests/data/review/base2.vcf --ped tests/data/review/base.ped --trio "m:kid.NOPE === undefined && kid.het"
+# ---- M4: compound-hets (names ch_*) ----
+ch_basic|-v tests/data/comphet/comphet.vcf --ped tests/data/ashk-trio.ped
+ch_fields_bcsq|-s BCSQ -v tests/data/comphet/comphet.vcf --ped tests/data/ashk-trio.ped
+ch_fields_matching|-s ch_samples -v tests/data/comphet/comphet.vcf --ped tests/data/ashk-trio.ped
+ch_sibs_shared|-v tests/data/comphet/comphet-test-case.vcf -p tests/data/comphet/comphet-test-case.ped
+ch_csq_skip_none|-v tests/data/comphet/comphet.csq.vcf --skip NONE -s comphet_side -s denovo -p tests/data/comphet/comphet.csq.ped
+ch_csq_default_skip|-v tests/data/comphet/comphet.csq.vcf -s comphet_side -s denovo -p tests/data/comphet/comphet.csq.ped
+# 2,340 variants pre-filtered by upstream `expr` on the real trio; pair ids depend on upstream's gene order
+ch_trio_sample_fields|-v tests/data/comphet/ashk-filtered.vcf -p tests/data/ashk-trio.ped -s comphet_side -s denovo
+ch_trio_one_field|-v tests/data/comphet/ashk-filtered.vcf -p tests/data/ashk-trio.ped -s comphet_side
+ch_trio_genotypes_only|-v tests/data/comphet/ashk-filtered.vcf -p tests/data/ashk-trio.ped
+ch_trio_skip_none|-v tests/data/comphet/ashk-filtered.vcf -p tests/data/ashk-trio.ped -s comphet_side -s denovo --skip NONE
+ch_trio_custom_skip|-v tests/data/comphet/ashk-filtered.vcf -p tests/data/ashk-trio.ped -s comphet_side -s denovo --skip missense,synonymous_variant,Intron
+ch_trio_unfiltered|-v tests/data/ashk-trio.vcf.gz -p tests/data/ashk-trio.ped
+# samples without both parents
+ch_allow_duo|-a -v tests/data/ashk-trio.vcf.gz -p tests/data/duo-missing-dad.ped
+ch_allow_singletons|-a -v tests/data/comphet/ashk-filtered.vcf -p tests/data/comphet/two-singletons.ped
+ch_allow_trio|-a -v tests/data/comphet/ashk-filtered.vcf -p tests/data/ashk-trio.ped -s comphet_side -s denovo
+ch_no_trios|-v tests/data/comphet/ashk-filtered.vcf -p tests/data/comphet/two-singletons.ped
+ch_duo_without_allow|-v tests/data/ashk-trio.vcf.gz -p tests/data/duo-missing-dad.ped
+ch_no_gene_field|-v tests/data/review/base2.vcf -p tests/data/review/base.ped
+ch_missing_field|-v tests/data/comphet/ashk-filtered.vcf -p tests/data/ashk-trio.ped -s not_a_field
+# ---- M4: tsv (names tsv_*) ----
+tsv_basic|-i DP -c BCSQ --csq-column dna_change -s denovo --ped tests/data/ashk-trio.ped tests/data/comphet/with-bcsq.vcf
+tsv_id_qual|-i DP -i QUAL -i ID -c BCSQ --csq-column dna_change -s denovo --ped tests/data/ashk-trio.ped tests/data/comphet/with-bcsq.vcf
+tsv_comphet|-c BCSQ -s slivar_comphet -s denovo -s recessive -i AF -i DP -i culprit -i ID -i QUAL -i NEGATIVE_TRAIN_SITE -i MQ --ped tests/data/ashk-trio.ped tests/data/comphet/ashk-comphet.vcf
+tsv_comphet_columns|-c BCSQ --csq-column biotype --csq-column amino_acid_change -s slivar_comphet --ped tests/data/ashk-trio.ped -g tests/data/comphet/gene-desc.txt -g tests/data/comphet/gene-desc.txt tests/data/comphet/ashk-comphet.vcf
+tsv_no_ped|-c BCSQ -s denovo -s comphet_side -i AC tests/data/comphet/ashk-filtered.vcf
+tsv_duo_ped|-c BCSQ -s comphet_side -s recessive --ped tests/data/duo-missing-dad.ped tests/data/comphet/ashk-filtered.vcf
+tsv_csq_field_fallback|-c CSQ -s denovo --ped tests/data/ashk-trio.ped tests/data/comphet/with-bcsq.vcf
+tsv_no_sample_field|-c BCSQ --ped tests/data/ashk-trio.ped tests/data/comphet/with-bcsq.vcf
+tsv_bad_info_field|-c BCSQ -s denovo -i NOT_THERE --ped tests/data/ashk-trio.ped tests/data/comphet/with-bcsq.vcf
+tsv_bad_csq_column|-c BCSQ --csq-column nope -s denovo --ped tests/data/ashk-trio.ped tests/data/comphet/with-bcsq.vcf
+tsv_non_string_sample_field|-c BCSQ -s DP --ped tests/data/ashk-trio.ped tests/data/comphet/with-bcsq.vcf

@@ -1,0 +1,8 @@
+[slivar tsv] warning! didn't find ANN in header in tests/data/comphet/comphet.csq.vcf trying other fields
+[slivar tsv] warning! didn't find CSQ in header in tests/data/comphet/comphet.csq.vcf trying other fields
+[slivar tsv] warning! didn't find CSQ in header in tests/data/comphet/comphet.csq.vcf trying other fields
+[slivar] warning! BCSQ has a CSQ of @63280473 which is incomplete. skipping chr6:63280472(G/A)
+[slivar] warning! BCSQ has a CSQ of @788407 which is incomplete. skipping chr16:788413(C/CCCCGGCCCG)
+[slivar] warning! BCSQ has a CSQ of @788407 which is incomplete. skipping chr16:793183(G/A)
+[slivar] warning! BCSQ has a CSQ of @3592545 which is incomplete. skipping chr19:3593228(G/A)
+[slivar compound-hets] wrote 0 variants that were part of a compound het.

@@ -226,6 +226,31 @@ fn raw_info_field(rec: &Record, wanted: &str) -> Option<RawInfo> {
     None
 }
 
+/// The whole value of a String INFO field, or None when absent.
+pub fn info_string(rec: &Record, name: &str) -> Option<String> {
+    match raw_info_field(rec, name) {
+        Some(RawInfo { flag: false, text: Some(text), .. }) => Some(text),
+        _ => None,
+    }
+}
+
+/// Number of alternate alleles per sample (-1 when unknown); empty when the
+/// record has no GT.
+pub fn record_alts(rec: &Record, buffer: &mut FormatBuffer) -> Vec<i8> {
+    let n_samples = rec.sample_count() as usize;
+    if n_samples == 0 {
+        return Vec::new();
+    }
+    match buffer.integers(rec, "GT") {
+        Some(raw) if raw.len() >= n_samples => {
+            let ploidy = raw.len() / n_samples;
+            let decoded: Vec<i32> = raw.iter().map(|&a| allele_value(a)).collect();
+            decoded.chunks(ploidy).map(genotype_alts).collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
 fn filter_names(rec: &Record) -> String {
     unpack(rec);
     // SAFETY: after unpacking, `d.flt` holds `n_flt` filter ids.
@@ -505,8 +530,13 @@ pub struct Evaluator {
 /// BCSQ, ANN that has one. That fallback is why `VCF.CSQ` exists for a VCF
 /// annotated only with BCSQ.
 pub fn detect_gene_fields(descriptions: &dyn Fn(&str) -> Option<String>) -> Result<Vec<GeneFields>> {
+    detect_gene_fields_among(&["ANN", "CSQ", "BCSQ"], descriptions)
+}
+
+/// As `detect_gene_fields`, for a caller-chosen list of field names.
+pub fn detect_gene_fields_among(fields: &[&str], descriptions: &dyn Fn(&str) -> Option<String>) -> Result<Vec<GeneFields>> {
     let mut out = Vec::new();
-    for field in ["ANN", "CSQ", "BCSQ"] {
+    for &field in fields {
         let description = [field, "CSQ", "BCSQ", "ANN"].iter().find_map(|f| descriptions(f));
         let Some(description) = description else { continue };
         match impact::gene_fields(field, &description) {
@@ -602,7 +632,13 @@ impl Evaluator {
             group_exprs: Vec::new(),
             family_exprs: Vec::new(),
             trios,
-            families: families.into_iter().map(|(_, m)| m).collect(),
+            families: {
+                // Upstream keeps families in a hash table and visits them in
+                // its iteration order, which shows in the order of sample ids
+                // inside a --family-expr INFO value.
+                let ids: Vec<&str> = families.iter().map(|(id, _)| id.as_str()).collect();
+                crate::nimtable::iteration_order(&ids).into_iter().map(|i| families[i].1.clone()).collect()
+            },
             groups: bound_groups,
             skip_non_variable: config.skip_non_variable,
             info_warnings: 0,

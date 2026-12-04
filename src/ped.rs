@@ -39,6 +39,9 @@ pub struct Sample {
     pub dad: Option<usize>,
     pub mom: Option<usize>,
     pub kids: Vec<usize>,
+    /// Number of pedigree rows naming this sample as a parent, whether or
+    /// not those children are in the VCF.
+    pub ped_kids: usize,
 }
 
 impl Sample {
@@ -65,7 +68,9 @@ pub fn parse_ped_str(text: &str) -> Result<Vec<Sample>> {
         if line.trim().is_empty() || line.starts_with('#') {
             continue;
         }
-        let cols: Vec<&str> = line.split_whitespace().collect();
+        // pedfile splits on tabs only, so an empty parent column is a missing
+        // parent. A line without tabs is split on spaces, which upstream rejects.
+        let cols: Vec<&str> = if line.contains('\t') { line.trim().split('\t').collect() } else { line.split_whitespace().collect() };
         if cols.len() < 6 {
             bail!(
                 "ped line {} has {} columns, expected at least 6: {line:?}",
@@ -94,6 +99,7 @@ pub fn parse_ped_str(text: &str) -> Result<Vec<Sample>> {
             dad: None,
             mom: None,
             kids: Vec::new(),
+            ped_kids: 0,
         });
     }
     link_relatives(&mut samples);
@@ -124,6 +130,9 @@ fn link_relatives(samples: &mut [Sample]) {
             samples[m].kids.push(i);
         }
     }
+    for s in samples.iter_mut() {
+        s.ped_kids = s.kids.len();
+    }
 }
 
 /// Keep only pedigree samples present in the VCF, ordered as in the VCF, and
@@ -140,6 +149,7 @@ pub fn match_to_vcf(samples: Vec<Sample>, vcf_samples: &[String]) -> Vec<Sample>
         s.dad = position.get(&s.paternal_id).copied();
         s.mom = position.get(&s.maternal_id).copied();
         s.kids.clear();
+        // `ped_kids` keeps the count from the whole pedigree.
     }
     for row in &samples {
         let Some(&kid) = position.get(&row.id) else { continue };
@@ -168,6 +178,7 @@ pub fn from_vcf_samples(vcf_samples: &[String]) -> Vec<Sample> {
             dad: None,
             mom: None,
             kids: Vec::new(),
+            ped_kids: 0,
         })
         .collect()
 }
@@ -175,6 +186,20 @@ pub fn from_vcf_samples(vcf_samples: &[String]) -> Vec<Sample> {
 /// Samples whose mother and father are both present: the trios.
 pub fn trio_kids(samples: &[Sample]) -> Vec<usize> {
     (0..samples.len()).filter(|&i| samples[i].dad.is_some() && samples[i].mom.is_some()).collect()
+}
+
+#[cfg(test)]
+mod tab_tests {
+    use super::*;
+
+    #[test]
+    fn empty_parent_columns_are_missing_parents() {
+        let s = parse_ped_str("F\tmom\t\t\t2\t1\nF\tkid\t\tmom\t1\t2\n").unwrap();
+        assert_eq!(s.len(), 2);
+        assert_eq!(s[1].mom, Some(0));
+        assert_eq!(s[1].dad, None);
+        assert!(!s[1].dad_declared());
+    }
 }
 
 #[cfg(test)]
@@ -219,6 +244,7 @@ mod tests {
         assert_eq!(m[1].dad, None);
         assert!(m[1].dad_declared());
         assert_eq!(m[0].kids, vec![1]);
+        assert_eq!(m[0].ped_kids, 1);
         assert!(trio_kids(&m).is_empty());
     }
 

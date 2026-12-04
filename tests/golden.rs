@@ -100,6 +100,18 @@ fn family_labels(args: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// The subcommand a case runs, from its name: `ch_*` is compound-hets,
+/// `tsv_*` is tsv, anything else is expr.
+fn subcommand(name: &str) -> &'static str {
+    if name.starts_with("ch_") {
+        "compound-hets"
+    } else if name.starts_with("tsv_") {
+        "tsv"
+    } else {
+        "expr"
+    }
+}
+
 struct Run {
     exit: i32,
     vcf: Option<String>,
@@ -114,7 +126,7 @@ fn run_case(name: &str, args: &[String]) -> Run {
     let summary = tmp.join("summary.txt");
     let output = Command::new(env!("CARGO_BIN_EXE_slivar-rs"))
         .current_dir(repo())
-        .arg("expr")
+        .arg(subcommand(name))
         .args(args)
         .arg("-o")
         .arg(&out_vcf)
@@ -139,6 +151,12 @@ fn compare_case(name: &str, args: &[String], family_order: bool) -> Result<(), S
     let want_exit: i32 = fs::read_to_string(expected_dir.join(format!("{name}.exit"))).unwrap().trim().parse().unwrap();
     if run.exit != want_exit {
         return Err(format!("exit code {} instead of {want_exit}; stderr:\n{}", run.exit, tail(&run.stderr)));
+    }
+    let tsv_path = expected_dir.join(format!("{name}.tsv"));
+    if tsv_path.exists() && want_exit == 0 {
+        let want = fs::read_to_string(&tsv_path).unwrap();
+        let Some(got) = run.vcf else { return Err("no table written".into()) };
+        return first_difference("table", &want, &got);
     }
     let vcf_path = expected_dir.join(format!("{name}.vcf.gz"));
     if !vcf_path.exists() && want_exit == 0 && run.vcf.is_some() {
@@ -229,6 +247,24 @@ fn pass_through_keeps_every_record_of_a_bgzipped_vcf() {
     assert_eq!(run.exit, 0, "{}", run.stderr);
     let records = run.vcf.unwrap().lines().filter(|l| !l.starts_with('#')).count();
     assert_eq!(records, 9940);
+}
+
+/// Without a consequence field upstream's rows have three cells more than
+/// the header. slivar-rs keeps rows and header aligned (see README).
+#[test]
+fn tsv_without_csq_field_lines_up_with_its_header() {
+    let args = ["-s", "denovo", "-i", "DP", "--ped", "tests/data/ashk-trio.ped", "tests/data/comphet/with-bcsq.vcf"].map(String::from);
+    let run = run_case("tsv_aligned", &args);
+    assert_eq!(run.exit, 0, "{}", run.stderr);
+    let table = run.vcf.unwrap();
+    let mut lines = table.lines();
+    let columns = lines.next().unwrap().split('\t').count();
+    assert_eq!(columns, 9);
+    let rows: Vec<&str> = lines.collect();
+    assert_eq!(rows.len(), 4);
+    for row in rows {
+        assert_eq!(row.split('\t').count(), columns, "{row}");
+    }
 }
 
 /// The harness itself must notice a wrong answer: a deliberately altered

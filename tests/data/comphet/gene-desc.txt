@@ -1,0 +1,4 @@
+#gene	description
+SAMD11	retinitis pigmentosa
+NOC2L	none known
+SAMD11	second entry

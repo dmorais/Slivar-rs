@@ -1,5 +1,6 @@
 //! slivar-rs: a Rust port of slivar (https://github.com/brentp/slivar, MIT).
 
+mod comphet;
 mod engine;
 mod evaluator;
 mod expr_cmd;
@@ -7,7 +8,10 @@ mod gnotate;
 mod groups;
 mod impact;
 mod make_gnotate;
+mod nimtable;
+mod numfmt;
 mod ped;
+mod tsv;
 mod vcfio;
 
 use clap::{Parser, Subcommand};
@@ -27,6 +31,10 @@ enum Command {
     Expr(expr_cmd::ExprArgs),
     /// make a gnotate zip file for a given VCF
     MakeGnotate(make_gnotate::MakeGnotateArgs),
+    /// find compound hets in a (previously filtered and gene-annotated) VCF
+    CompoundHets(comphet::CompHetArgs),
+    /// convert a filtered VCF to a tab-separated-value spreadsheet for final examination
+    Tsv(tsv::TsvArgs),
 }
 
 /// Stack for the thread that evaluates expressions. User functions may
@@ -40,6 +48,8 @@ fn main() {
         .spawn(move || match cli.command {
             Command::Expr(args) => expr_cmd::run(&args),
             Command::MakeGnotate(args) => make_gnotate::run(&args),
+            Command::CompoundHets(args) => comphet::run(&args),
+            Command::Tsv(args) => tsv::run(&args),
         })
         .expect("failed to start worker thread");
     let result = match worker.join() {

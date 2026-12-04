@@ -4,17 +4,25 @@ A Rust port of [slivar](https://github.com/brentp/slivar) (MIT, Brent Pedersen).
 Goal: the `expr` subcommand first, with user functions written in JavaScript or
 Python compiled to a shared expression tree and evaluated natively.
 
-Status: milestone M3. Two subcommands work:
+Status: milestone M4. Four subcommands work:
 
 - `expr` evaluates `--info`, `--trio`, `--sample-expr`, `--group-expr` and
   `--family-expr`, loads function files with `--js`, annotates from gnotate
   archives with `-g`, and supports `--region` and `--exclude`. It writes the
   INFO annotations and summary table upstream writes.
 - `make-gnotate` builds gnotate archives from one or more VCFs.
+- `compound-hets` pairs variants within a gene (from CSQ, BCSQ or ANN) and
+  writes `slivar_comphet`, with `--sample-field`, `--skip` and
+  `--allow-non-trios`.
+- `tsv` turns a filtered VCF into a table, one row per variant, sample and
+  inheritance mode.
 
 Checked against upstream slivar 0.3.4:
 
-- 93 of 93 golden cases match (VCF output, summary table, exit code).
+- 123 of 123 golden cases match (VCF or table output, summary table, exit
+  code): 93 for `expr`, 19 for `compound-hets`, 11 for `tsv`. Pair ids and
+  record order of `compound-hets` are identical, including on a 2,340-variant
+  trio file.
 - 525 JavaScript probes, each run as an `--info` filter and as a
   `--sample-expr`: 489 behave identically both ways; the other 36 are listed
   with their kind in `tests/golden/js-probes-known-differences.txt`.
@@ -23,7 +31,7 @@ Checked against upstream slivar 0.3.4:
   the two text entries that hold a version and a date. Upstream reads them
   and produces identical annotations.
 
-Not implemented yet: the subcommands `compound-hets`, `tsv`, `duo-del`, `ddc`.
+Not implemented yet: the subcommands `duo-del` and `ddc`.
 
 ## Expression language
 
@@ -61,9 +69,11 @@ therefore does not load; a native `CSQs` built-in is planned.
   slivar-rs raises "unknown attribute" for that sample and variant instead,
   which counts as an expression error (the run stops if more than 20% of
   variants error after the first 1,000).
-- With several families, upstream lists the samples of a `--family-expr` INFO
-  value in the order of its internal hash table. slivar-rs uses pedigree file
-  order. The set of samples is the same.
+- `tsv` without `-c`: upstream writes two empty cells after the INFO columns
+  and one at the end of each row, so the values sit two columns to the right
+  of their headers. slivar-rs writes rows that line up with the header.
+- Pedigree files separated by spaces: upstream requires tabs and stops.
+  slivar-rs accepts spaces when a line has no tab.
 - Warning and error messages on stderr are similar but not identical.
 - `SLIVAR_INFO_WHITELIST` and `SLIVAR_FORMAT_WHITELIST` are ignored: fields are
   decoded on demand, so there is nothing to restrict.

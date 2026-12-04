@@ -1,0 +1,2 @@
+fatal.nim(54)            sysFatal
+Error: unhandled exception: tsv.nim(316, 14) `ivcf.header.get(f, BCF_HEADER_TYPE.BCF_HL_INFO)["Type"] == "String"`  [AssertionDefect]

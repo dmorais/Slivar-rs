@@ -1,0 +1,5 @@
+#mode	family_id	sample_id	chr:pos:ref:alt	genotype(sample,dad,mom)	DP	gene	highest_impact	depths(sample,dad,mom)	allele_balance(sample,dad,mom)	gq(sample,dad,mom)	gene_impact_transcript_dna_change
+denovo	ash	HG002	1:15752321:TCTGA:T	1,0,0	271	EFHD2	51_intron	175,45,48	0.394286,0,0	99.0,99.0,99.0	EFHD2/intron//
+denovo	ash	HG002	1:16974454:T:TGGGC	1,0,0	411	MST1P2	54_non_coding	205,84,97	0.170732,0,0	99.0,99.0,99.0	MST1P2/non_coding//
+denovo	ash	HG002	1:155036260:C:T	1,0,0	379	EFNA4;EFNA3	35_5_prime_utr	240,65,74	0.5,0,0	99.0,99.0,99.0	EFNA4/5_prime_utr/ENST00000368409/;EFNA4/5_prime_utr/ENST00000359751/;EFNA3/5_prime_utr/ENST00000505139/;EFNA3/5_prime_utr/ENST00000556931/;EFNA4/5_prime_utr/ENST00000427683/
+denovo	ash	HG002	1:200080462:A:AT	1,0,0	324	NR5A2	51_intron	46,119,150	0.369565,0,0	99.0,99.0,99.0	NR5A2/intron//

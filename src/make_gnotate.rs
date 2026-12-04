@@ -160,36 +160,7 @@ fn add_variant(rec: &Record, fields: &mut [Field], data: &mut ChromData) -> Resu
     Ok(())
 }
 
-/// Format a value as upstream writes it in long-alleles.txt: C's `%.16g`
-/// applied to the value widened to f64, with `.0` appended to integers.
-fn format_value(v: f32) -> String {
-    let x = f64::from(v);
-    if x.is_nan() {
-        return "nan".into();
-    }
-    if x.is_infinite() {
-        return if x > 0.0 { "inf".into() } else { "-inf".into() };
-    }
-    if x == 0.0 {
-        return if x.is_sign_negative() { "-0.0".into() } else { "0.0".into() };
-    }
-    // 16 significant digits: one before the point, 15 after, in exponent form.
-    let sci = format!("{x:.15e}");
-    let (mantissa, exp) = sci.split_once('e').expect("exponent form");
-    let exp: i32 = exp.parse().expect("exponent");
-    let mut text = if (-4..16).contains(&exp) {
-        let decimals = (15 - exp).max(0) as usize;
-        let fixed = format!("{x:.decimals$}");
-        if fixed.contains('.') { fixed.trim_end_matches('0').trim_end_matches('.').to_string() } else { fixed }
-    } else {
-        let m = if mantissa.contains('.') { mantissa.trim_end_matches('0').trim_end_matches('.') } else { mantissa };
-        format!("{m}e{}{:02}", if exp < 0 { '-' } else { '+' }, exp.abs())
-    };
-    if !text.contains(['.', 'e']) {
-        text.push_str(".0");
-    }
-    text
-}
+use crate::numfmt::nim_float as format_value;
 
 /// Collapse entries with the same key, combining their values in input order.
 fn dedup_keyed(mut keyed: Vec<(u64, Vec<f32>)>, fields: &[Field]) -> (Vec<(u64, Vec<f32>)>, usize) {
