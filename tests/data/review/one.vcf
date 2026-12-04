@@ -1,0 +1,9 @@
+##fileformat=VCFv4.2
+##contig=<ID=chr1,length=1000000>
+##INFO=<ID=DP,Number=1,Type=Integer,Description="depth">
+##INFO=<ID=AF,Number=A,Type=Float,Description="af">
+##INFO=<ID=GENE,Number=1,Type=String,Description="gene">
+##INFO=<ID=DB,Number=0,Type=Flag,Description="db">
+##INFO=<ID=IV,Number=.,Type=Integer,Description="iv">
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO
+chr1	100	rs1	A	G	50	PASS	DP=30;AF=0.5;GENE=ABC;DB;IV=3,1,2

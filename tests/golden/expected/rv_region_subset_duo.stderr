@@ -1,0 +1,7 @@
+[pedfile] parents referenced by other samples that were not present in pedigree file: HG003
+[pedfile] VCF samples: HG003 not found in pedigree file
+[slivar] 2 samples matched in VCF and PED to be evaluated
+[slivar tsv] warning! didn't find ANN in header in tests/data/ashk-trio.vcf.gz trying other fields
+[slivar tsv] warning! didn't find CSQ in header in tests/data/ashk-trio.vcf.gz trying other fields
+[slivar tsv] warning! didn't find CSQ in header in tests/data/ashk-trio.vcf.gz trying other fields
+[slivar] Finished. evaluated 11 total variants and wrote 11 variants that passed your slivar expressions.

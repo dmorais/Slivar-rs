@@ -16,19 +16,29 @@ type Res<T> = Result<T, String>;
 struct Lowerer<'g, 's> {
     globals: &'g mut Globals,
     source: &'s str,
+    /// Upstream compiles command-line expressions in strict mode and loads
+    /// function files in sloppy mode.
+    strict: bool,
     /// One map of name -> slot per enclosing function, innermost last.
     scopes: Vec<HashMap<String, u16>>,
 }
 
-pub fn parse_program(source: &str, globals: &mut Globals) -> Res<Program> {
+pub fn parse_program(source: &str, globals: &mut Globals, strict: bool) -> Res<Program> {
     let allocator = Allocator::default();
     let ret = Parser::new(&allocator, source, SourceType::script()).parse();
     if ret.fatal_error || ret.diagnostics.has_errors() {
         let msgs: Vec<String> = ret.diagnostics.errors().map(|d| d.to_string()).collect();
         return Err(format!("syntax error: {}\nexpression was:'{source}'", msgs.join("; ")));
     }
-    let mut lw = Lowerer { globals, source, scopes: Vec::new() };
+    let mut lw = Lowerer { globals, source, strict, scopes: Vec::new() };
     let mut body = Vec::new();
+    // `var` declarations are hoisted: every top-level name exists (as
+    // undefined) before the first statement runs.
+    let mut hoisted = Vec::new();
+    collect_decls(&ret.program.body, &mut hoisted);
+    for name in hoisted {
+        body.push(Stmt::Declare(lw.resolve(&name), None));
+    }
     // Function declarations are hoisted: define them before anything runs.
     for stmt in &ret.program.body {
         if let js::Statement::FunctionDeclaration(f) = stmt {
@@ -87,6 +97,7 @@ fn collect_decl(s: &js::Statement, out: &mut Vec<String>) {
             collect_decl(&f.body, out);
         }
         js::Statement::WhileStatement(w) => collect_decl(&w.body, out),
+        js::Statement::DoWhileStatement(w) => collect_decl(&w.body, out),
         _ => {}
     }
 }
@@ -107,14 +118,20 @@ impl Lowerer<'_, '_> {
         VarRef::Global(self.globals.slot(name))
     }
 
+    fn var_target(&mut self, name: &str) -> Target {
+        match self.resolve(name) {
+            VarRef::Global(slot) if self.strict => Target::StrictGlobal(slot),
+            var => Target::Var(var),
+        }
+    }
+
     fn function_declaration(&mut self, f: &js::Function) -> Res<Stmt> {
         let Some(id) = &f.id else {
             return self.unsupported("function declaration without a name", f.span);
         };
         let name = id.name.as_str().to_string();
         let def = self.function(f)?;
-        let target = Target::Var(self.resolve(&name));
-        Ok(Stmt::Expr(Expr::Assign(target, None, Box::new(Expr::Function(def)))))
+        Ok(Stmt::Declare(self.resolve(&name), Some(Expr::Function(def))))
     }
 
     fn params(&self, params: &js::FormalParameters) -> Res<Vec<String>> {
@@ -199,18 +216,18 @@ impl Lowerer<'_, '_> {
     }
 
     fn var_decl(&mut self, d: &js::VariableDeclaration, out: &mut Vec<Stmt>) -> Res<()> {
+        // `let` and `const` are block-scoped; this engine only has function
+        // scope. Upstream's engine rejects them too, so nothing is lost.
+        if d.kind != js::VariableDeclarationKind::Var {
+            return self.unsupported("`let`/`const` (use `var`)", d.span);
+        }
         for decl in &d.declarations {
             let js::BindingPattern::BindingIdentifier(id) = &decl.id else {
                 return self.unsupported("destructuring declaration", decl.span);
             };
             let var = self.resolve(id.name.as_str());
-            // `var x;` leaves an already-assigned variable untouched, but a
-            // global must still come into existence, so assign undefined there.
-            let init = match &decl.init {
-                Some(e) => self.expr(e)?,
-                None => Expr::Undefined,
-            };
-            out.push(Stmt::Expr(Expr::Assign(Target::Var(var), None, Box::new(init))));
+            let init = decl.init.as_ref().map(|e| self.expr(e)).transpose()?;
+            out.push(Stmt::Declare(var, init));
         }
         Ok(())
     }
@@ -270,6 +287,11 @@ impl Lowerer<'_, '_> {
                 let body = self.block(&w.body)?;
                 out.push(Stmt::While(test, body));
             }
+            js::Statement::DoWhileStatement(w) => {
+                let body = self.block(&w.body)?;
+                let test = self.expr(&w.test)?;
+                out.push(Stmt::DoWhile(body, test));
+            }
             js::Statement::ReturnStatement(r) => {
                 if self.scopes.is_empty() {
                     return self.unsupported("return outside a function", r.span);
@@ -320,6 +342,12 @@ impl Lowerer<'_, '_> {
             BinaryOperator::GreaterThan => BinOp::Gt,
             BinaryOperator::GreaterEqualThan => BinOp::Ge,
             BinaryOperator::In => BinOp::In,
+            BinaryOperator::BitwiseAnd => BinOp::BitAnd,
+            BinaryOperator::BitwiseOR => BinOp::BitOr,
+            BinaryOperator::BitwiseXOR => BinOp::BitXor,
+            BinaryOperator::ShiftLeft => BinOp::Shl,
+            BinaryOperator::ShiftRight => BinOp::Shr,
+            BinaryOperator::ShiftRightZeroFill => BinOp::UShr,
             _ => return self.unsupported("operator", span),
         })
     }
@@ -366,7 +394,7 @@ impl Lowerer<'_, '_> {
                     .multi_line(r.regex.flags.contains(js::RegExpFlags::M))
                     .build();
                 match built {
-                    Ok(re) => Expr::Regex(Rc::new(re)),
+                    Ok(re) => Expr::Regex(Rc::new(super::value::JsRegex { re, global: r.regex.flags.contains(js::RegExpFlags::G) })),
                     Err(err) => return Err(format!("unsupported regular expression /{pattern}/: {err}")),
                 }
             }
@@ -374,6 +402,14 @@ impl Lowerer<'_, '_> {
                 "undefined" => Expr::Undefined,
                 "NaN" => Expr::Num(f64::NAN),
                 "Infinity" => Expr::Num(f64::INFINITY),
+                // Standard globals this engine does not provide. Rejecting
+                // them here, at load time, beats a per-variant runtime error.
+                name @ ("JSON" | "Date" | "eval" | "arguments" | "Symbol" | "Map" | "Set" | "WeakMap" | "RegExp" | "Promise" | "Proxy"
+                | "Reflect" | "Function" | "globalThis" | "require" | "console")
+                    if self.scopes.iter().all(|sc| !sc.contains_key(name)) =>
+                {
+                    return self.unsupported(&format!("the global `{name}`"), id.span);
+                }
                 name => Expr::Var(self.resolve(name)),
             },
             js::Expression::ParenthesizedExpression(p) => self.expr(&p.expression)?,
@@ -436,7 +472,16 @@ impl Lowerer<'_, '_> {
                     UnaryOperator::UnaryNegation => UnOp::Neg,
                     UnaryOperator::UnaryPlus => UnOp::Plus,
                     UnaryOperator::Typeof => UnOp::Typeof,
-                    _ => return self.unsupported("unary operator", u.span),
+                    UnaryOperator::BitwiseNot => UnOp::BitNot,
+                    UnaryOperator::Void => UnOp::Void,
+                    UnaryOperator::Delete => {
+                        return match &u.argument {
+                            js::Expression::StaticMemberExpression(m) => {
+                                Ok(Expr::Delete(Box::new(self.expr(&m.object)?), Rc::from(m.property.name.as_str())))
+                            }
+                            _ => self.unsupported("delete of anything but object.property", u.span),
+                        };
+                    }
                 };
                 Expr::Unary(op, Box::new(self.expr(&u.argument)?))
             }
@@ -468,7 +513,7 @@ impl Lowerer<'_, '_> {
                     _ => return self.unsupported("assignment operator", a.span),
                 };
                 let target = match &a.left {
-                    js::AssignmentTarget::AssignmentTargetIdentifier(id) => Target::Var(self.resolve(id.name.as_str())),
+                    js::AssignmentTarget::AssignmentTargetIdentifier(id) => self.var_target(id.name.as_str()),
                     js::AssignmentTarget::StaticMemberExpression(m) => self.target_from_member_static(m)?,
                     js::AssignmentTarget::ComputedMemberExpression(m) => self.target_from_member_computed(m)?,
                     other => return self.unsupported("assignment target", other.span()),
@@ -481,7 +526,7 @@ impl Lowerer<'_, '_> {
                     UpdateOperator::Decrement => -1.0,
                 };
                 let target = match &u.argument {
-                    js::SimpleAssignmentTarget::AssignmentTargetIdentifier(id) => Target::Var(self.resolve(id.name.as_str())),
+                    js::SimpleAssignmentTarget::AssignmentTargetIdentifier(id) => self.var_target(id.name.as_str()),
                     js::SimpleAssignmentTarget::StaticMemberExpression(m) => self.target_from_member_static(m)?,
                     js::SimpleAssignmentTarget::ComputedMemberExpression(m) => self.target_from_member_computed(m)?,
                     other => return self.unsupported("update target", other.span()),
@@ -508,7 +553,15 @@ impl Lowerer<'_, '_> {
                 };
                 Expr::Function(def)
             }
-            js::Expression::NewExpression(n) => return self.unsupported("`new` (objects with constructors)", n.span),
+            js::Expression::NewExpression(n) => match &n.callee {
+                // `new Error(msg)` is the usual way to throw; treat it as `Error(msg)`.
+                js::Expression::Identifier(id) if id.name.as_str() == "Error" => {
+                    let args = self.args(&n.arguments)?;
+                    let callee = Expr::Var(self.resolve("Error"));
+                    Expr::Call(Box::new(callee), args)
+                }
+                _ => return self.unsupported("`new` (objects with constructors)", n.span),
+            },
             js::Expression::ThisExpression(t) => return self.unsupported("`this`", t.span),
             other => return self.unsupported("expression type", other.span()),
         })

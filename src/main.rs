@@ -6,6 +6,7 @@ mod expr_cmd;
 mod groups;
 mod impact;
 mod ped;
+mod vcfio;
 
 use clap::{Parser, Subcommand};
 

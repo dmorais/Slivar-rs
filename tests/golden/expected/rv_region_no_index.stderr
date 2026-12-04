@@ -1,0 +1,12 @@
+[slivar] 4 samples matched in VCF and PED to be evaluated
+[slivar tsv] warning! didn't find ANN in header in tests/data/review/base2.vcf trying other fields
+[slivar tsv] warning! didn't find ANN in header in tests/data/review/base2.vcf trying other fields
+[slivar tsv] warning! didn't find CSQ in header in tests/data/review/base2.vcf trying other fields
+[slivar tsv] warning! didn't find CSQ in header in tests/data/review/base2.vcf trying other fields
+[slivar tsv] warning! didn't find BCSQ in header in tests/data/review/base2.vcf trying other fields
+[slivar tsv] warning! didn't find BCSQ in header in tests/data/review/base2.vcf trying other fields
+[slivar] evaluating on 2 trios
+[E::idx_find_and_load] Could not retrieve index file for 'tests/data/review/base2.vcf'
+hts-nim/vcf no index found for tests/data/review/base2.vcf
+vcf.nim(650)             expr_main
+Error: unhandled exception: No Index found for tests/data/review/base2.vcf [IOError]

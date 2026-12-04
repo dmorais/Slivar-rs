@@ -4,10 +4,9 @@ use crate::evaluator::{self, Config, Evaluator, NamedExpr};
 use crate::{groups, impact, ped};
 use anyhow::{anyhow, bail, Context, Result};
 use clap::Args;
+use crate::vcfio::{VcfReader, VcfWriter};
 use rust_htslib::bcf::header::HeaderRecord;
-use rust_htslib::bcf::{self, Read};
-use rust_htslib::htslib;
-use std::ffi::CString;
+use std::io::Read as _;
 
 #[derive(Args, Debug)]
 pub struct ExprArgs {
@@ -39,19 +38,19 @@ pub struct ExprArgs {
     #[arg(long)]
     pub skip_non_variable: bool,
     /// expression(s) applied to each trio where 'mom', 'dad', 'kid' labels are available
-    #[arg(long)]
+    #[arg(long, allow_hyphen_values = true)]
     pub trio: Vec<String>,
     /// expression(s) applied to each family where 'fam' is available
-    #[arg(long)]
+    #[arg(long, allow_hyphen_values = true)]
     pub family_expr: Vec<String>,
     /// expression(s) applied to the groups defined in the alias option
-    #[arg(long)]
+    #[arg(long, allow_hyphen_values = true)]
     pub group_expr: Vec<String>,
     /// expression(s) applied to each sample in the VCF
-    #[arg(long)]
+    #[arg(long, allow_hyphen_values = true)]
     pub sample_expr: Vec<String>,
     /// expression using only attributes from the INFO field or variant
-    #[arg(long)]
+    #[arg(long, allow_hyphen_values = true)]
     pub info: Option<String>,
     /// path(s) to compressed gnotate file(s)
     #[arg(short = 'g', long)]
@@ -78,95 +77,46 @@ fn env_set(name: &str) -> bool {
     std::env::var(name).map(|v| !v.is_empty()).unwrap_or(false)
 }
 
-/// Output format follows the file extension, as htslib does for upstream slivar.
-fn output_format(path: &str) -> (bool, bcf::Format) {
-    if path.ends_with(".bcf") {
-        (false, bcf::Format::Bcf)
-    } else if path.ends_with(".gz") || path.ends_with(".bgz") {
-        (false, bcf::Format::Vcf)
+/// Read a text file that may be gzip or bgzip compressed.
+fn read_maybe_gzipped(path: &str) -> Result<String> {
+    let bytes = std::fs::read(path).with_context(|| format!("couldn't open: {path}"))?;
+    if bytes.starts_with(&[0x1f, 0x8b]) {
+        let mut text = String::new();
+        flate2::read::MultiGzDecoder::new(&bytes[..]).read_to_string(&mut text).with_context(|| format!("couldn't decompress: {path}"))?;
+        Ok(text)
     } else {
-        (true, bcf::Format::Vcf)
+        String::from_utf8(bytes).with_context(|| format!("{path} is not text"))
     }
-}
-
-/// Plain sequential reading, or indexed reading when `--region` is given.
-enum AnyReader {
-    Plain(bcf::Reader),
-    Indexed(bcf::IndexedReader),
-}
-
-impl AnyReader {
-    fn header(&self) -> &bcf::header::HeaderView {
-        match self {
-            AnyReader::Plain(r) => r.header(),
-            AnyReader::Indexed(r) => r.header(),
-        }
-    }
-
-    fn read(&mut self, rec: &mut bcf::Record) -> Option<rust_htslib::errors::Result<()>> {
-        match self {
-            AnyReader::Plain(r) => r.read(rec),
-            AnyReader::Indexed(r) => r.read(rec),
-        }
-    }
-
-    fn empty_record(&self) -> bcf::Record {
-        match self {
-            AnyReader::Plain(r) => r.empty_record(),
-            AnyReader::Indexed(r) => r.empty_record(),
-        }
-    }
-}
-
-/// A region as (contig, 0-based inclusive start, optional 0-based inclusive end).
-type Region = (String, u64, Option<u64>);
-
-/// Parse `chr`, `chr:start`, or `chr:start-end` (1-based, inclusive, commas allowed).
-fn parse_region(text: &str) -> Result<Region> {
-    let Some((chrom, range)) = text.rsplit_once(':') else {
-        return Ok((text.to_string(), 0, None));
-    };
-    let range = range.replace(',', "");
-    let (start, end) = match range.split_once('-') {
-        Some((s, e)) => (s.to_string(), Some(e.to_string())),
-        None => (range, None),
-    };
-    let start: u64 = start.parse().with_context(|| format!("bad region start in '{text}'"))?;
-    let end = match end {
-        Some(e) => Some(e.parse::<u64>().with_context(|| format!("bad region end in '{text}'"))?),
-        None => None,
-    };
-    Ok((chrom.to_string(), start.saturating_sub(1), end.map(|e| e.saturating_sub(1))))
 }
 
 /// `--region` is a BED file when it names an existing file whose first data
-/// line has numeric start and end columns; otherwise it is a region string.
-fn regions_from_arg(arg: &str) -> Result<Vec<Region>> {
+/// line has numeric start and end columns; otherwise it is a region string
+/// handed to htslib unchanged. BED rows become 1-based `chrom:start+1-end`.
+fn regions_from_arg(arg: &str) -> Result<Vec<String>> {
     let looks_like_region = arg.contains('-') && arg.contains(':');
     if !looks_like_region && std::path::Path::new(arg).is_file() {
-        let text = std::fs::read_to_string(arg).with_context(|| format!("couldn't open region file: {arg}"))?;
+        let text = read_maybe_gzipped(arg)?;
         let data: Vec<&str> = text.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()).collect();
+        let numeric = |t: &str| !t.is_empty() && t.bytes().all(|c| c.is_ascii_digit());
         let is_bed = data.first().is_some_and(|l| {
             let t: Vec<&str> = l.trim().split('\t').collect();
-            t.len() >= 3 && t[1].bytes().all(|c| c.is_ascii_digit()) && t[2].bytes().all(|c| c.is_ascii_digit())
+            t.len() >= 3 && numeric(t[1]) && numeric(t[2])
         });
         if is_bed {
-            let mut out = Vec::new();
-            for line in data {
-                let t: Vec<&str> = line.trim().split('\t').collect();
-                if t.len() < 3 {
-                    bail!("bad BED line in {arg}: {line}");
-                }
-                let start: u64 = t[1].parse().with_context(|| format!("bad BED start: {line}"))?;
-                let end: u64 = t[2].parse().with_context(|| format!("bad BED end: {line}"))?;
-                // BED is 0-based half-open: [start, end) is [start, end - 1] inclusive.
-                out.push((t[0].to_string(), start, Some(end.saturating_sub(1))));
-            }
-            return Ok(out);
+            return data.iter().map(|line| bed_line_to_region(line).with_context(|| format!("bad BED line in {arg}: {line}"))).collect();
         }
         eprintln!("[slivar] tried '{arg}' as a region file but it did not have proper format. Trying as an actual region");
     }
-    Ok(vec![parse_region(arg)?])
+    Ok(vec![arg.to_string()])
+}
+
+fn bed_line_to_region(line: &str) -> Result<String> {
+    let t: Vec<&str> = line.trim().split('\t').collect();
+    if t.len() < 3 {
+        bail!("expected at least 3 tab-separated columns");
+    }
+    let start: u64 = t[1].parse().context("start is not a number")?;
+    Ok(format!("{}:{}-{}", t[0], start + 1, t[2]))
 }
 
 /// Split `name:expression` pairs, reject duplicate names across all kinds.
@@ -249,35 +199,15 @@ pub fn run(args: &ExprArgs) -> Result<()> {
         Some(r) if !r.is_empty() && r != "nil" => Some(regions_from_arg(r)?),
         _ => None,
     };
-    let mut reader = if regions.is_some() {
-        AnyReader::Indexed(bcf::IndexedReader::from_path(&args.vcf).with_context(|| format!("couldn't open:{} (an index is needed for --region)", args.vcf))?)
-    } else {
-        AnyReader::Plain(bcf::Reader::from_path(&args.vcf).with_context(|| format!("couldn't open:{}", args.vcf))?)
-    };
-    match &mut reader {
-        AnyReader::Plain(r) => r.set_threads(2)?,
-        AnyReader::Indexed(r) => r.set_threads(2)?,
-    }
-
-    // A sites-only VCF has no sample array at all; asking htslib for it is invalid.
-    let vcf_samples: Vec<String> = if reader.header().sample_count() == 0 {
-        Vec::new()
-    } else {
-        reader.header().samples().iter().map(|s| String::from_utf8_lossy(s).into_owned()).collect()
-    };
+    let mut reader = VcfReader::open(&args.vcf)?;
+    let vcf_samples = reader.samples();
     let samples = match &args.ped {
         Some(path) => {
             let matched = ped::match_to_vcf(ped::parse_ped(path)?, &vcf_samples);
             // Like upstream, restrict the VCF to the pedigree's samples: output
-            // records carry only those columns.
-            let list = matched.iter().map(|s| s.id.as_str()).collect::<Vec<_>>().join(",");
-            let list = CString::new(if list.is_empty() { "-".to_string() } else { list })?;
-            // SAFETY: the header pointer is valid while `reader` lives, and no
-            // record has been read yet, so no record holds the old layout.
-            let ret = unsafe { htslib::bcf_hdr_set_samples(reader.header().as_ptr(), list.as_ptr(), 0) };
-            if ret != 0 {
-                bail!("couldn't restrict {} to the samples in {path}", args.vcf);
-            }
+            // records carry only those columns (none when nothing matches).
+            let ids: Vec<&str> = matched.iter().map(|s| s.id.as_str()).collect();
+            reader.set_samples(&ids)?;
             matched
         }
         None => ped::from_vcf_samples(&vcf_samples),
@@ -301,10 +231,9 @@ pub fn run(args: &ExprArgs) -> Result<()> {
     }
     let family = named(&args.family_expr, &mut seen)?;
 
-    let mut header = bcf::Header::from_template(reader.header());
-    for (name, expr) in trio.iter().chain(&group).chain(&sample).chain(&family) {
-        header.push_record(info_line(name, expr, &args.vcf).as_bytes());
-    }
+    // New INFO fields are declared on the reader's header, as upstream does,
+    // so records can carry them without being re-mapped to another header.
+    let mut new_lines: Vec<String> = trio.iter().chain(&group).chain(&sample).chain(&family).map(|(name, expr)| info_line(name, expr, &args.vcf)).collect();
 
     let mut descriptions: Vec<(String, String)> = Vec::new();
     let mut existing_info: Vec<String> = Vec::new();
@@ -325,18 +254,20 @@ pub fn run(args: &ExprArgs) -> Result<()> {
                 eprintln!("[slivar] couldn't add '{k}' to header as it already existed");
                 continue;
             }
-            header.push_record(
-                format!("##INFO=<ID={k},Number=0,Type=Flag,Description=\"variant is {k} according to slivar and impacts added by VEP/snpEff/bcftools (https://github.com/brentp/slivar/wiki/impactful)\">").as_bytes(),
-            );
+            new_lines.push(format!(
+                "##INFO=<ID={k},Number=0,Type=Flag,Description=\"variant is {k} according to slivar and impacts added by VEP/snpEff/bcftools (https://github.com/brentp/slivar/wiki/impactful)\">"
+            ));
         }
         if !existing_info.iter().any(|e| e == "highest_impact_order") {
-            header.push_record(b"##INFO=<ID=highest_impact_order,Number=1,Type=Integer,Description=\"impact order (lower is higher) of this variant across all genes and transcripts it overlaps. this integer can be used as a look into the order list to get the actual impact\">");
+            new_lines.push("##INFO=<ID=highest_impact_order,Number=1,Type=Integer,Description=\"impact order (lower is higher) of this variant across all genes and transcripts it overlaps. this integer can be used as a look into the order list to get the actual impact\">".to_string());
         }
     }
 
-    let (uncompressed, format) = output_format(&args.out_vcf);
-    let mut writer = bcf::Writer::from_path(&args.out_vcf, &header, uncompressed, format).with_context(|| format!("couldn't open:{}", args.out_vcf))?;
-    writer.set_threads(2)?;
+    for line in &new_lines {
+        reader.append_header_line(line)?;
+    }
+    reader.sync()?;
+    let mut writer = VcfWriter::create(&args.out_vcf, &reader)?;
 
     let impact_order = match std::env::var("SLIVAR_IMPACTFUL_ORDER") {
         Ok(path) if !path.is_empty() => {
@@ -356,7 +287,7 @@ pub fn run(args: &ExprArgs) -> Result<()> {
         strict,
         impact_order,
     };
-    let mut ev = Evaluator::new(writer.header(), samples, groups, gene_fields, config)?;
+    let mut ev = Evaluator::new(samples, groups, gene_fields, config)?;
 
     let compile_all = |ev: &mut Evaluator, list: &[(String, String)]| -> Result<Vec<NamedExpr>> {
         list.iter().map(|(name, expr)| Ok(NamedExpr { name: name.clone(), program: ev.compile(expr)? })).collect()
@@ -400,23 +331,16 @@ pub fn run(args: &ExprArgs) -> Result<()> {
     let no_report_all = env_set("SLIVAR_NO_REPORT_ALL");
     let (mut evaluated, mut written, mut nerrors) = (0u64, 0u64, 0usize);
     let mut rec = reader.empty_record();
-    let passes: Vec<Option<Region>> = match regions {
+    let passes: Vec<Option<String>> = match regions {
         Some(list) => list.into_iter().map(Some).collect(),
         None => vec![None],
     };
     for region in passes {
-        if let (Some((chrom, start, end)), AnyReader::Indexed(r)) = (&region, &mut reader) {
-            let Ok(rid) = r.header().name2rid(chrom.as_bytes()) else {
-                eprintln!("[slivar] region contig '{chrom}' not found in {}", args.vcf);
-                continue;
-            };
-            r.fetch(rid, *start, *end)?;
+        if let Some(region) = &region {
+            reader.query(region)?;
         }
-        while let Some(result) = reader.read(&mut rec) {
-            result.context("error reading variant")?;
+        while reader.read(&mut rec)? {
             evaluated += 1;
-            // Attach the output header so new INFO fields can be written.
-            writer.translate(&mut rec);
             let mut any_pass = 0i64;
             for r in ev.evaluate(&mut rec, &mut nerrors)? {
                 if pass_only && r.samples.is_empty() && !r.name.is_empty() {
@@ -439,7 +363,7 @@ pub fn run(args: &ExprArgs) -> Result<()> {
                 bail!("too many errors {nerrors} out of {evaluated}. please check your expression");
             }
             if any_pass > 0 || !pass_only {
-                writer.write(&rec).context("error writing variant")?;
+                writer.write(&mut reader, &mut rec)?;
                 written += 1;
             }
         }
@@ -447,7 +371,7 @@ pub fn run(args: &ExprArgs) -> Result<()> {
     if !quiet {
         eprintln!("[slivar] Finished. evaluated {evaluated} total variants and wrote {written} variants that passed your slivar expressions.");
     }
-    drop(writer);
+    writer.finish()?;
 
     if ev.has_sample_expressions() {
         let table = counter.table(&out_samples);
@@ -469,19 +393,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn format_follows_extension() {
-        assert!(matches!(output_format("x.bcf"), (false, bcf::Format::Bcf)));
-        assert!(matches!(output_format("x.vcf.gz"), (false, bcf::Format::Vcf)));
-        assert!(matches!(output_format("/dev/stdout"), (true, bcf::Format::Vcf)));
-    }
-
-    #[test]
-    fn regions_are_converted_to_zero_based_inclusive() {
-        assert_eq!(parse_region("chr1").unwrap(), ("chr1".to_string(), 0, None));
-        assert_eq!(parse_region("1:222-333").unwrap(), ("1".to_string(), 221, Some(332)));
-        assert_eq!(parse_region("1:1,000-2,000").unwrap(), ("1".to_string(), 999, Some(1999)));
-        assert_eq!(parse_region("1:500").unwrap(), ("1".to_string(), 499, None));
-        assert!(parse_region("1:a-b").is_err());
+    fn bed_rows_become_one_based_regions() {
+        assert_eq!(bed_line_to_region("chr1\t99\t200\tname").unwrap(), "chr1:100-200");
+        assert!(bed_line_to_region("chr1\t99").is_err());
+        assert!(bed_line_to_region("chr1\tx\t200").is_err());
     }
 
     #[test]

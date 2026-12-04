@@ -1,0 +1,15 @@
+[slivar] 4 samples matched in VCF and PED to be evaluated
+[slivar tsv] warning! didn't find ANN in header in tests/data/review/noctg.vcf trying other fields
+[slivar tsv] warning! didn't find ANN in header in tests/data/review/noctg.vcf trying other fields
+[slivar tsv] warning! didn't find CSQ in header in tests/data/review/noctg.vcf trying other fields
+[slivar tsv] warning! didn't find CSQ in header in tests/data/review/noctg.vcf trying other fields
+[slivar tsv] warning! didn't find BCSQ in header in tests/data/review/noctg.vcf trying other fields
+[slivar tsv] warning! didn't find BCSQ in header in tests/data/review/noctg.vcf trying other fields
+[slivar] evaluating on 2 trios
+[W::vcf_parse] Contig 'chr1' is not defined in the header. (Quick workaround: index the file with tabix.)
+[slivar] warning! found multiallelic site at chr1:300. slivar will do sane things with this, but it's better to decompose
+[W::vcf_parse] Contig 'chr2' is not defined in the header. (Quick workaround: index the file with tabix.)
+[slivar] error !!! please decompose and normalize after setting Number=A for the AD field in your VCF header
+         expected 2 values per sample for 'AD' field, but got 1.0 for variant: chr2:100:A:
+         see: https://github.com/brentp/slivar/wiki/decomposing-and-subsetting-vcfs
+[slivar] Finished. evaluated 9 total variants and wrote 9 variants that passed your slivar expressions.

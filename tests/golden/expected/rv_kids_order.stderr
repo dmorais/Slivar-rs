@@ -1,0 +1,12 @@
+[slivar] 4 samples matched in VCF and PED to be evaluated
+[slivar tsv] warning! didn't find ANN in header in tests/data/review/base2.vcf trying other fields
+[slivar tsv] warning! didn't find ANN in header in tests/data/review/base2.vcf trying other fields
+[slivar tsv] warning! didn't find CSQ in header in tests/data/review/base2.vcf trying other fields
+[slivar tsv] warning! didn't find CSQ in header in tests/data/review/base2.vcf trying other fields
+[slivar tsv] warning! didn't find BCSQ in header in tests/data/review/base2.vcf trying other fields
+[slivar tsv] warning! didn't find BCSQ in header in tests/data/review/base2.vcf trying other fields
+[slivar] warning! found multiallelic site at chr1:300. slivar will do sane things with this, but it's better to decompose
+[slivar] error !!! please decompose and normalize after setting Number=A for the AD field in your VCF header
+         expected 2 values per sample for 'AD' field, but got 1.0 for variant: chr2:100:A:
+         see: https://github.com/brentp/slivar/wiki/decomposing-and-subsetting-vcfs
+[slivar] Finished. evaluated 9 total variants and wrote 9 variants that passed your slivar expressions.

@@ -1,0 +1,26 @@
+##fileformat=VCFv4.2
+##FILTER=<ID=PASS,Description="All filters passed">
+##FILTER=<ID=LowQual,Description="lq">
+##FILTER=<ID=q10,Description="lq">
+##contig=<ID=chr1,length=1000000>
+##contig=<ID=chr2,length=1000000>
+##INFO=<ID=DP,Number=1,Type=Integer,Description="depth">
+##INFO=<ID=AF,Number=A,Type=Float,Description="af">
+##INFO=<ID=AC,Number=A,Type=Integer,Description="ac">
+##INFO=<ID=FS,Number=1,Type=Float,Description="fs">
+##INFO=<ID=DB,Number=0,Type=Flag,Description="db">
+##INFO=<ID=GENE,Number=1,Type=String,Description="gene">
+##INFO=<ID=LIST,Number=.,Type=String,Description="list">
+##INFO=<ID=IV,Number=.,Type=Integer,Description="iv">
+##INFO=<ID=FV,Number=.,Type=Float,Description="fv">
+##FORMAT=<ID=GT,Number=1,Type=String,Description="gt">
+##FORMAT=<ID=AD,Number=R,Type=Integer,Description="ad">
+##FORMAT=<ID=DP,Number=1,Type=Integer,Description="dp">
+##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="gq">
+##FORMAT=<ID=PL,Number=G,Type=Integer,Description="pl">
+##FORMAT=<ID=VAF,Number=1,Type=Float,Description="vaf">
+##FORMAT=<ID=FT,Number=1,Type=String,Description="ft">
+##FORMAT=<ID=AB,Number=1,Type=Float,Description="ab">
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	kid	dad	mom	sib
+chr1	100	.	A	G	50	PASS	DP=5	GT:DP	0/1:20	0/0:30	0/0:20	0/1:12
+chrUn	200	.	A	G	50	PASS	DP=6	GT:DP	0/1:20	0/0:30	0/0:20	0/1:12

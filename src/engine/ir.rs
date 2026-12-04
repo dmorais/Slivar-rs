@@ -21,6 +21,12 @@ pub enum BinOp {
     Gt,
     Ge,
     In,
+    BitAnd,
+    BitOr,
+    BitXor,
+    Shl,
+    Shr,
+    UShr,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,6 +35,8 @@ pub enum UnOp {
     Neg,
     Plus,
     Typeof,
+    BitNot,
+    Void,
 }
 
 /// Where a variable lives: a slot in an enclosing function frame, or a global.
@@ -41,6 +49,8 @@ pub enum VarRef {
 #[derive(Debug)]
 pub enum Target {
     Var(VarRef),
+    /// A global assigned from strict-mode code: it must already exist.
+    StrictGlobal(u32),
     Member(Box<Expr>, Rc<str>),
     Index(Box<Expr>, Box<Expr>),
 }
@@ -52,7 +62,7 @@ pub enum Expr {
     Bool(bool),
     Num(f64),
     Str(Rc<str>),
-    Regex(Rc<regex::Regex>),
+    Regex(Rc<super::value::JsRegex>),
     Var(VarRef),
     Array(Vec<Expr>),
     Object(Vec<(Rc<str>, Expr)>),
@@ -69,12 +79,17 @@ pub enum Expr {
     /// `++`/`--`: target, +1 or -1, and whether the operator is a prefix.
     Update(Target, f64, bool),
     Function(Rc<FuncDef>),
+    /// `delete object.property`
+    Delete(Box<Expr>, Rc<str>),
     Seq(Vec<Expr>),
 }
 
 #[derive(Debug)]
 pub enum Stmt {
     Expr(Expr),
+    /// `var x` or `var x = init`. Without an initializer the variable keeps
+    /// its value if it has one. Never contributes a completion value.
+    Declare(VarRef, Option<Expr>),
     If(Expr, Vec<Stmt>, Vec<Stmt>),
     For {
         init: Vec<Stmt>,
@@ -88,6 +103,7 @@ pub enum Stmt {
         body: Vec<Stmt>,
     },
     While(Expr, Vec<Stmt>),
+    DoWhile(Vec<Stmt>, Expr),
     Return(Option<Expr>),
     Break,
     Continue,
@@ -109,6 +125,12 @@ pub struct FuncDef {
 pub struct Program {
     pub body: Vec<Stmt>,
     pub source: String,
+}
+
+impl std::fmt::Debug for super::value::JsRegex {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "/{}/{}", self.re.as_str(), if self.global { "g" } else { "" })
+    }
 }
 
 /// Global names, shared by every program loaded into one engine.

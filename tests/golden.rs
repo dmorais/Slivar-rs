@@ -123,7 +123,13 @@ fn compare_case(name: &str, args: &[String], family_order: bool) -> Result<(), S
         return Err(format!("exit code {} instead of {want_exit}; stderr:\n{}", run.exit, tail(&run.stderr)));
     }
     let vcf_path = expected_dir.join(format!("{name}.vcf.gz"));
-    if vcf_path.exists() {
+    if !vcf_path.exists() && want_exit == 0 && run.vcf.is_some() {
+        return Err("a VCF was written where upstream wrote none".into());
+    }
+    if !expected_dir.join(format!("{name}.summary")).exists() && want_exit == 0 && run.summary.is_some() {
+        return Err("a summary was written where upstream wrote none".into());
+    }
+    if vcf_path.exists() && want_exit == 0 {
         let want = read_gz(&vcf_path);
         let Some(got) = run.vcf else { return Err("no VCF written".into()) };
         if family_order {
@@ -213,4 +219,80 @@ fn harness_detects_a_changed_expression() {
     let altered: Vec<String> = args.iter().map(|a| a.replace("sample.DP > 800", "sample.DP > 801")).collect();
     assert_ne!(args, altered);
     assert!(compare_case("sample_expressions", &altered, false).is_err());
+}
+
+/// 525 JavaScript expressions, each used as an --info filter on a small VCF.
+/// `js-probes.expected` records what upstream slivar does with each one.
+/// slivar-rs must do the same, except for the probes listed, with a reason,
+/// in `js-probes-known-differences.txt`.
+#[test]
+fn javascript_probes_match_upstream() {
+    let dir = repo().join("tests/golden");
+    let probes = fs::read_to_string(dir.join("js-probes.txt")).unwrap();
+    let expected = fs::read_to_string(dir.join("js-probes.expected")).unwrap();
+    let known: HashMap<String, String> = fs::read_to_string(dir.join("js-probes-known-differences.txt"))
+        .unwrap()
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.is_empty())
+        .map(|l| {
+            let (kind, expr) = l.split_once('\t').expect("kind<TAB>expression");
+            (expr.to_string(), kind.to_string())
+        })
+        .collect();
+    assert_eq!(probes.lines().count(), expected.lines().count());
+
+    let tmp = std::env::temp_dir().join(format!("slivar-rs-probes-{}", std::process::id()));
+    fs::create_dir_all(&tmp).unwrap();
+    let out = tmp.join("o.vcf");
+    let mut failures = Vec::new();
+    let mut seen_known = 0;
+    for (expr, want) in probes.lines().zip(expected.lines()) {
+        let (want_code, want_pos) = want.split_once('\t').unwrap();
+        let upstream_ok = want_code == "0";
+        let _ = fs::remove_file(&out);
+        let status = Command::new(env!("CARGO_BIN_EXE_slivar-rs"))
+            .current_dir(repo())
+            .args(["expr", "-v", "tests/data/review/base.vcf", "--info", expr, "-o"])
+            .arg(&out)
+            .env("SLIVAR_QUIET", "1")
+            .output()
+            .unwrap();
+        let ok = status.status.success();
+        let pos: String = if ok {
+            fs::read_to_string(&out)
+                .unwrap_or_default()
+                .lines()
+                .filter(|l| !l.starts_with('#'))
+                .map(|l| {
+                    let mut c = l.split('\t');
+                    format!("{}:{} ", c.next().unwrap(), c.next().unwrap())
+                })
+                .collect()
+        } else {
+            String::new()
+        };
+        match known.get(expr).map(String::as_str) {
+            Some("loud") => {
+                seen_known += 1;
+                if ok {
+                    failures.push(format!("listed as loud but slivar-rs accepted it: {expr}"));
+                }
+            }
+            Some("superset") => {
+                seen_known += 1;
+                if upstream_ok || !ok {
+                    failures.push(format!("listed as superset but that no longer holds: {expr}"));
+                }
+            }
+            Some(other) => panic!("unknown kind {other} for {expr}"),
+            None => {
+                if ok != upstream_ok || (ok && pos != want_pos) {
+                    failures.push(format!("{expr}\n   upstream: exit {want_code} [{want_pos}]\n   slivar-rs: {} [{pos}]", if ok { "exit 0" } else { "error" }));
+                }
+            }
+        }
+    }
+    let _ = fs::remove_dir_all(&tmp);
+    assert_eq!(seen_known, known.len(), "a known difference names a probe that is not in js-probes.txt");
+    assert!(failures.is_empty(), "{} probes differ from upstream:\n{}", failures.len(), failures.join("\n"));
 }

@@ -3,12 +3,12 @@
 
 use crate::engine::interp::{Engine, Host};
 use crate::engine::ir::Program;
-use crate::engine::value::{err, HostObj, JsResult, Value};
+use crate::engine::value::{err, HostObj, JsError, JsResult, Value};
+use crate::vcfio::FormatBuffer;
 use crate::groups::Group;
 use crate::impact::{self, GeneFields, ImpactOrder};
 use crate::ped::{self, Sample};
 use anyhow::{bail, Result};
-use rust_htslib::bcf::header::{HeaderView, Id};
 use rust_htslib::bcf::Record;
 use rust_htslib::htslib;
 
@@ -31,6 +31,9 @@ struct FmtField {
     ty: u32,
 }
 
+/// One FORMAT field decoded for all samples: `n` values per sample, padded.
+/// Missing values and padding keep htslib's sentinels, which upstream passes
+/// to expressions as ordinary numbers.
 enum Column {
     Int { n: usize, data: Vec<i32> },
     Float { n: usize, data: Vec<f32> },
@@ -50,7 +53,6 @@ struct Relatives {
 struct Shared {
     samples: Vec<Sample>,
     relatives: Vec<Relatives>,
-    id_names: Vec<String>,
     gene_fields: Vec<GeneFields>,
     vcf_columns: Vec<(String, Value)>,
     impact_order: ImpactOrder,
@@ -74,10 +76,17 @@ struct PerVariant {
     /// Values layered over the record's INFO: expression results and impact
     /// fields. `None` hides a name.
     info_overrides: Vec<(String, Option<Value>)>,
+    /// Arrays already handed to expressions for this variant. Reading the
+    /// same attribute twice must yield the same array object, as upstream
+    /// does: `INFO.AF == INFO.AF` is true only for the identical array.
+    arrays: Vec<(HostObj, String, Value)>,
+    buffer: FormatBuffer,
 }
 
+/// Decode one raw GT entry the way the upstream binary does. Padding of a
+/// haploid call in a diploid field becomes a large negative number.
 fn allele_value(raw: i32) -> i32 {
-    if raw < 0 { raw } else { (raw >> 1) - 1 }
+    (raw >> 1) - 1
 }
 
 /// Number of alternate alleles in a genotype, following hts-nim's `alts`.
@@ -104,11 +113,41 @@ fn genotype_alts(g: &[i32]) -> i8 {
     if known.is_empty() { -1 } else { known.iter().sum::<i32>() as i8 }
 }
 
-fn id_names(header: &HeaderView) -> Vec<String> {
-    // SAFETY: `header.inner` is a valid header for the lifetime of the view;
-    // n[BCF_DT_ID] is the length of its id dictionary.
-    let n = unsafe { (*header.as_ptr()).n[htslib::BCF_DT_ID as usize] } as u32;
-    (0..n).map(|i| String::from_utf8_lossy(&header.id_to_name(Id(i))).into_owned()).collect()
+/// Name of a header dictionary id (INFO, FILTER and FORMAT keys share one
+/// dictionary). htslib can add ids while parsing, for tags the header does
+/// not declare, so names are looked up live and never cached.
+fn id_name(rec: &Record, id: i32) -> Option<&str> {
+    // SAFETY: the record's header outlives the record borrow; the id
+    // dictionary holds `n[BCF_DT_ID]` entries with NUL-terminated keys, and
+    // the index is checked against that length.
+    unsafe {
+        let hdr = &*rec.header().as_ptr();
+        if id < 0 || id >= hdr.n[htslib::BCF_DT_ID as usize] {
+            return None;
+        }
+        let pair = &*hdr.id[htslib::BCF_DT_ID as usize].add(id as usize);
+        if pair.key.is_null() {
+            return None;
+        }
+        std::ffi::CStr::from_ptr(pair.key).to_str().ok()
+    }
+}
+
+/// True when the header declares exactly one value for this INFO id.
+fn info_number_is_one(rec: &Record, id: i32) -> bool {
+    // SAFETY: as in `id_name`; `val` is checked for null before use.
+    unsafe {
+        let hdr = &*rec.header().as_ptr();
+        if id < 0 || id >= hdr.n[htslib::BCF_DT_ID as usize] {
+            return false;
+        }
+        let pair = &*hdr.id[htslib::BCF_DT_ID as usize].add(id as usize);
+        if pair.val.is_null() {
+            return false;
+        }
+        // htslib packs the declared Number into bits 12..32 of the INFO word.
+        (((*pair.val).info[htslib::BCF_HL_INFO as usize] >> 12) & 0xfffff) == 1
+    }
 }
 
 fn unpack(rec: &Record) {
@@ -118,22 +157,30 @@ fn unpack(rec: &Record) {
     }
 }
 
-fn raw_fmt_fields(rec: &Record, names: &[String]) -> Vec<FmtField> {
+fn raw_fmt_fields(rec: &Record) -> Vec<FmtField> {
     unpack(rec);
     // SAFETY: after unpacking, `d.fmt` holds `n_fmt` initialised entries.
     unsafe {
         let b = &*rec.inner;
         (0..b.n_fmt() as usize)
-            .map(|i| {
+            .filter_map(|i| {
                 let f = &*b.d.fmt.add(i);
-                FmtField { name: names[f.id as usize].clone(), ty: f.type_ as u32 }
+                if f.p.is_null() {
+                    return None;
+                }
+                Some(FmtField { name: id_name(rec, f.id)?.to_string(), ty: f.type_ as u32 })
             })
             .collect()
     }
 }
 
-/// (name, stored type, length, string bytes for character fields)
-fn raw_info_field(rec: &Record, names: &[String], wanted: &str) -> Option<(u32, usize, Option<String>)> {
+struct RawInfo {
+    ty: u32,
+    scalar: bool,
+    text: Option<String>,
+}
+
+fn raw_info_field(rec: &Record, wanted: &str) -> Option<RawInfo> {
     unpack(rec);
     // SAFETY: after unpacking, `d.info` holds `n_info` initialised entries;
     // an entry with a null `vptr` was removed and is skipped.
@@ -141,32 +188,32 @@ fn raw_info_field(rec: &Record, names: &[String], wanted: &str) -> Option<(u32, 
         let b = &*rec.inner;
         for i in 0..b.n_info() as usize {
             let f = &*b.d.info.add(i);
-            if f.vptr.is_null() || names[f.key as usize] != wanted {
+            if f.vptr.is_null() || id_name(rec, f.key) != Some(wanted) {
                 continue;
             }
             let ty = f.type_ as u32;
-            let len = f.len as usize;
+            let len = f.len.max(0) as usize;
             let text = (ty == htslib::BCF_BT_CHAR).then(|| {
                 let bytes = std::slice::from_raw_parts(f.vptr, len);
                 let end = bytes.iter().position(|&c| c == 0).unwrap_or(len);
                 String::from_utf8_lossy(&bytes[..end]).into_owned()
             });
-            return Some((ty, len, text));
+            return Some(RawInfo { ty, scalar: info_number_is_one(rec, f.key), text });
         }
     }
     None
 }
 
-fn filter_names(rec: &Record, names: &[String]) -> String {
+fn filter_names(rec: &Record) -> String {
     unpack(rec);
     // SAFETY: after unpacking, `d.flt` holds `n_flt` filter ids.
     unsafe {
         let b = &*rec.inner;
-        let n = b.d.n_flt as usize;
+        let n = b.d.n_flt.max(0) as usize;
         if n == 0 {
             return "PASS".to_string();
         }
-        (0..n).map(|i| names[*b.d.flt.add(i) as usize].clone()).collect::<Vec<_>>().join(";")
+        (0..n).map(|i| id_name(rec, *b.d.flt.add(i)).unwrap_or(".").to_string()).collect::<Vec<_>>().join(";")
     }
 }
 
@@ -174,11 +221,11 @@ fn is_int(ty: u32) -> bool {
     matches!(ty, htslib::BCF_BT_INT8 | htslib::BCF_BT_INT16 | htslib::BCF_BT_INT32)
 }
 
-fn nums<T: Copy + Into<f64>>(values: &[T]) -> Value {
-    if values.len() == 1 {
-        Value::Num(values[0].into())
-    } else {
-        Value::array(values.iter().map(|&v| Value::Num(v.into())).collect())
+/// A number when `scalar`, otherwise an array, whatever the count of values.
+fn nums<T: Copy + Into<f64>>(values: &[T], scalar: bool) -> Value {
+    match (scalar, values.first()) {
+        (true, Some(&v)) => Value::Num(v.into()),
+        _ => Value::array(values.iter().map(|&v| Value::Num(v.into())).collect()),
     }
 }
 
@@ -189,30 +236,26 @@ struct VariantHost<'a> {
 }
 
 impl VariantHost<'_> {
-    fn unknown<T>(&self, name: &str) -> JsResult<T> {
-        err(format!("unknown attribute:{name}"))
-    }
-
     fn column(&mut self, name: &str) -> Option<&Column> {
         if let Some(i) = self.pv.columns.iter().position(|(n, _)| n == name) {
             return Some(&self.pv.columns[i].1);
         }
-        let field = self.pv.fmt.iter().find(|f| f.name == name)?;
-        let tag = name.as_bytes();
-        let column = if is_int(field.ty) {
-            let v = self.rec.format(tag).integer().ok()?;
-            let n = v.first().map(|s| s.len()).unwrap_or(0);
-            Column::Int { n, data: v.iter().flat_map(|s| s.iter().copied()).collect() }
-        } else if field.ty == htslib::BCF_BT_FLOAT {
-            let v = self.rec.format(tag).float().ok()?;
-            let n = v.first().map(|s| s.len()).unwrap_or(0);
-            Column::Float { n, data: v.iter().flat_map(|s| s.iter().copied()).collect() }
-        } else if field.ty == htslib::BCF_BT_CHAR {
+        let ty = self.pv.fmt.iter().find(|f| f.name == name)?.ty;
+        let n_samples = self.rec.sample_count() as usize;
+        if n_samples == 0 {
+            return None;
+        }
+        let column = if is_int(ty) {
+            let data = self.pv.buffer.integers(self.rec, name)?;
+            Column::Int { n: data.len() / n_samples, data }
+        } else if ty == htslib::BCF_BT_FLOAT {
+            let data = self.pv.buffer.floats(self.rec, name)?;
+            Column::Float { n: data.len() / n_samples, data }
+        } else if ty == htslib::BCF_BT_CHAR {
             if !self.shared.allow_fmt_strings {
                 return None;
             }
-            let v = self.rec.format(tag).string().ok()?;
-            Column::Str(v.iter().map(|s| String::from_utf8_lossy(s).trim_end_matches('\0').to_string()).collect())
+            Column::Str(self.pv.buffer.strings(self.rec, name, n_samples)?)
         } else {
             return None;
         };
@@ -250,15 +293,29 @@ impl VariantHost<'_> {
             "alts" if has_gt => Value::Num(f64::from(alt)),
             "GT" if self.pv.ploidy > 0 => {
                 let p = self.pv.ploidy;
-                Value::array(self.pv.gt[i * p..(i + 1) * p].iter().map(|&a| Value::Num(f64::from(a))).collect())
+                match self.pv.gt.get(i * p..(i + 1) * p) {
+                    Some(g) => Value::array(g.iter().map(|&a| Value::Num(f64::from(a))).collect()),
+                    None => return Ok(None),
+                }
             }
-            "AB" if self.pv.computed_ab.is_some() => {
-                Value::Num(f64::from(self.pv.computed_ab.as_ref().expect("checked")[i]))
-            }
+            "AB" if self.pv.computed_ab.is_some() => match self.pv.computed_ab.as_ref().and_then(|ab| ab.get(i)) {
+                Some(&ab) => Value::Num(f64::from(ab)),
+                None => return Ok(None),
+            },
             _ => match self.column(name) {
-                Some(Column::Int { n, data }) if *n > 0 => nums(&data[i * n..(i + 1) * n]),
-                Some(Column::Float { n, data }) if *n > 0 => nums(&data[i * n..(i + 1) * n]),
-                Some(Column::Str(values)) => Value::str(&values[i]),
+                // One value per sample is a number; more is an array.
+                Some(Column::Int { n, data }) if *n > 0 => match data.get(i * n..(i + 1) * n) {
+                    Some(v) => nums(v, *n == 1),
+                    None => return Ok(None),
+                },
+                Some(Column::Float { n, data }) if *n > 0 => match data.get(i * n..(i + 1) * n) {
+                    Some(v) => nums(v, *n == 1),
+                    None => return Ok(None),
+                },
+                Some(Column::Str(values)) => match values.get(i) {
+                    Some(v) => Value::str(v),
+                    None => return Ok(None),
+                },
                 _ => return Ok(None),
             },
         }))
@@ -272,21 +329,27 @@ impl VariantHost<'_> {
         if name == "impactful" || name == "genic" {
             return Ok(None);
         }
-        let Some((ty, _len, text)) = raw_info_field(self.rec, &self.shared.id_names, name) else {
+        let Some(raw) = raw_info_field(self.rec, name) else {
             return Ok(None);
         };
         let tag = name.as_bytes();
-        let decode_error = |e: rust_htslib::errors::Error| crate::engine::value::JsError(format!("couldn't get field:{name}: {e}"));
-        Ok(Some(if let Some(text) = text {
+        let decode_error = |e: rust_htslib::errors::Error| JsError::new(format!("couldn't get field:{name}: {e}"));
+        Ok(Some(if let Some(text) = raw.text {
             Value::str(&text)
-        } else if ty == htslib::BCF_BT_FLOAT {
+        } else if raw.ty == htslib::BCF_BT_FLOAT {
             match self.rec.info(tag).float().map_err(decode_error)? {
-                Some(v) => nums(&v),
+                Some(v) => {
+                    let values: &[f32] = &v;
+                    nums(values, raw.scalar)
+                }
                 None => return Ok(None),
             }
-        } else if is_int(ty) {
+        } else if is_int(raw.ty) {
             match self.rec.info(tag).integer().map_err(decode_error)? {
-                Some(v) => nums(&v),
+                Some(v) => {
+                    let values: &[i32] = &v;
+                    nums(values, raw.scalar)
+                }
                 None => return Ok(None),
             }
         } else {
@@ -301,19 +364,17 @@ impl VariantHost<'_> {
         let total: usize = c.iter().sum();
         let aaf = if c[3] != total { (2 * c[2] + c[1]) as f64 / (2 * total - 2 * c[3]) as f64 } else { 0.0 };
         Ok(Some(match name {
-            "FILTER" => Value::str(&filter_names(rec, &self.shared.id_names)),
+            "FILTER" => Value::str(&filter_names(rec)),
             "CHROM" => {
-                let rid = rec.rid().ok_or_else(|| crate::engine::value::JsError("variant without a contig".into()))?;
-                let name = rec.header().rid2name(rid).map_err(|e| crate::engine::value::JsError(e.to_string()))?;
+                let rid = rec.rid().ok_or_else(|| JsError::new("variant without a contig"))?;
+                let name = rec.header().rid2name(rid).map_err(|e| JsError::new(e.to_string()))?;
                 Value::str(&String::from_utf8_lossy(name))
             }
             "start" => Value::Num(rec.pos() as f64),
             "stop" => Value::Num((rec.pos() + rec.rlen()) as f64),
             "POS" => Value::Num((rec.pos() + 1) as f64),
-            "QUAL" => {
-                let q = rec.qual();
-                Value::Num(if q.is_nan() { 0.0 } else { f64::from(q) })
-            }
+            // A missing QUAL reaches expressions as NaN in the upstream binary.
+            "QUAL" => Value::Num(f64::from(rec.qual())),
             "REF" => Value::str(&String::from_utf8_lossy(rec.alleles()[0])),
             "ALT" => Value::array(rec.alleles()[1..].iter().map(|a| Value::str(&String::from_utf8_lossy(a))).collect()),
             "is_multiallelic" => Value::Bool(rec.allele_count() > 2),
@@ -337,12 +398,7 @@ impl VariantHost<'_> {
             HostObj::Variant => self.variant_attr(name),
             HostObj::ImpactOrder => Ok(self.shared.impact_order.get(name).map(|&v| Value::Num(f64::from(v)))),
             HostObj::Vcf => Ok(self.shared.vcf_columns.iter().find(|(n, _)| n == name).map(|(_, v)| v.clone())),
-            HostObj::Math => Ok(match name {
-                "PI" => Some(Value::Num(std::f64::consts::PI)),
-                "E" => Some(Value::Num(std::f64::consts::E)),
-                _ => None,
-            }),
-            HostObj::Empty => Ok(None),
+            HostObj::Math | HostObj::Empty => Ok(None),
         }
     }
 }
@@ -357,11 +413,21 @@ fn hwe_score(counts: [usize; 4], aaf: f64) -> f64 {
 
 impl Host for VariantHost<'_> {
     fn get(&mut self, obj: HostObj, name: &str) -> JsResult<Value> {
+        if let Some((_, _, v)) = self.pv.arrays.iter().find(|(o, n, _)| *o == obj && n == name) {
+            return Ok(v.clone());
+        }
         match self.lookup(obj, name)? {
-            Some(v) => Ok(v),
+            Some(v) => {
+                if matches!(v, Value::Array(_)) && matches!(obj, HostObj::Sample(_) | HostObj::Info | HostObj::Variant) && name != "kids" {
+                    self.pv.arrays.push((obj, name.to_string(), v.clone()));
+                }
+                Ok(v)
+            }
             // VCF, Math and the empty placeholder are plain objects upstream.
-            None if matches!(obj, HostObj::Vcf | HostObj::Math | HostObj::Empty) || !self.shared.strict => Ok(Value::Undefined),
-            None => self.unknown(name),
+            None if matches!(obj, HostObj::Vcf | HostObj::Math | HostObj::Empty) => Ok(Value::Undefined),
+            // ImpactOrder stays strict even when attribute checking is off.
+            None if !self.shared.strict && obj != HostObj::ImpactOrder => Ok(Value::Undefined),
+            None => err(format!("unknown attribute:{name}")),
         }
     }
 
@@ -429,7 +495,6 @@ pub fn detect_gene_fields(descriptions: &dyn Fn(&str) -> Option<String>) -> Resu
 #[allow(clippy::too_many_arguments)]
 impl Evaluator {
     pub fn new(
-        header: &HeaderView,
         samples: Vec<Sample>,
         groups: Vec<Group>,
         gene_fields: Vec<GeneFields>,
@@ -442,7 +507,7 @@ impl Evaluator {
         engine.set_global_by_name("ImpactOrder", Value::Host(HostObj::ImpactOrder));
         engine.set_global_by_name("empty", Value::Host(HostObj::Empty));
 
-        let prelude = engine.compile_js(include_str!("engine/prelude.js")).map_err(anyhow::Error::msg)?;
+        let prelude = engine.compile_js_file(include_str!("engine/prelude.js")).map_err(anyhow::Error::msg)?;
         let mut no_host = NoHost;
         engine.run(&prelude, &mut no_host).map_err(|e| anyhow::anyhow!("error loading prelude: {e}"))?;
 
@@ -499,7 +564,6 @@ impl Evaluator {
             shared: Shared {
                 samples,
                 relatives,
-                id_names: id_names(header),
                 gene_fields,
                 vcf_columns,
                 impact_order: config.impact_order,
@@ -558,7 +622,7 @@ impl Evaluator {
 
     /// Run a functions file (`--js`) so its functions and variables become globals.
     pub fn load_functions(&mut self, source: &str) -> Result<()> {
-        let program = self.engine.compile_js(source).map_err(|e| anyhow::anyhow!("error evaluating code: {e}"))?;
+        let program = self.engine.compile_js_file(source).map_err(|e| anyhow::anyhow!("error evaluating code: {e}"))?;
         let mut no_host = NoHost;
         self.engine.run(&program, &mut no_host).map_err(|e| anyhow::anyhow!("error evaluating code: {e}"))?;
         Ok(())
@@ -567,66 +631,29 @@ impl Evaluator {
     /// Decode genotypes and the FORMAT layout, and compute impact fields.
     fn prepare(&mut self, rec: &mut Record) -> Result<()> {
         let n_samples = rec.sample_count() as usize;
-        let alt_len = (rec.allele_count() as usize).saturating_sub(1);
         let pv = &mut self.pv;
         pv.columns.clear();
         pv.info_overrides.clear();
+        pv.arrays.clear();
         pv.computed_ab = None;
         pv.gt.clear();
         pv.alts.clear();
         pv.ploidy = 0;
         pv.counts = [0; 4];
-        pv.fmt = raw_fmt_fields(rec, &self.shared.id_names);
+        pv.fmt = raw_fmt_fields(rec);
 
         if n_samples > 0 && pv.fmt.iter().any(|f| f.name == "GT") {
-            let raw = rec.format(b"GT").integer()?;
-            pv.ploidy = raw.first().map(|s| s.len()).unwrap_or(0);
-            for g in raw.iter() {
-                pv.gt.extend(g.iter().map(|&a| allele_value(a)));
-            }
-            if pv.ploidy > 0 {
-                pv.alts = pv.gt.chunks(pv.ploidy).map(genotype_alts).collect();
-            }
-            for &a in &pv.alts {
-                let bucket = if (0..=2).contains(&a) { a as usize } else { 3 };
-                pv.counts[bucket] += 1;
-            }
-        }
-
-        // AB: computed from AD unless an AB field precedes AD in the record.
-        let ad = pv.fmt.iter().position(|f| f.name == "AD");
-        let ab = pv.fmt.iter().position(|f| f.name == "AB");
-        if let Some(ad_pos) = ad {
-            if ab.is_none_or(|ab_pos| ad_pos < ab_pos) && is_int(pv.fmt[ad_pos].ty) {
-                let values = rec.format(b"AD").integer()?;
-                let n = values.first().map(|s| s.len()).unwrap_or(0);
-                let flat: Vec<i32> = values.iter().flat_map(|s| s.iter().copied()).collect();
-                // Upstream reads AD with a stride of (ALT count + 1) after
-                // checking the field holds (1 + max(1, ALT count)) values per
-                // sample. The two differ for records without an ALT allele;
-                // the indexing below reproduces upstream there too.
-                let stride = alt_len + 1;
-                if n == 1 + alt_len.max(1) && n_samples > 0 {
-                    let computed = (0..n_samples)
-                        .map(|i| {
-                            let r = flat[stride * i] as f32;
-                            let mut a = flat.get(stride * i + 1).copied().unwrap_or(0) as f32;
-                            for j in 2..stride {
-                                a += flat[stride * i + j] as f32;
-                            }
-                            if r < 0.0 || a < 0.0 { -1.0 } else { a / (a + r).max(1.0) }
-                        })
-                        .collect();
-                    pv.computed_ab = Some(computed);
-                } else {
-                    eprintln!("[slivar] error !!! please decompose and normalize after setting Number=A for the AD field in your VCF header");
-                    eprintln!("         see: https://github.com/brentp/slivar/wiki/decomposing-and-subsetting-vcfs");
+            if let Some(raw) = pv.buffer.integers(rec, "GT") {
+                pv.ploidy = raw.len() / n_samples;
+                pv.gt = raw.iter().map(|&a| allele_value(a)).collect();
+                if pv.ploidy > 0 {
+                    pv.alts = pv.gt.chunks(pv.ploidy).map(genotype_alts).collect();
+                }
+                for &a in &pv.alts {
+                    let bucket = if (0..=2).contains(&a) { a as usize } else { 3 };
+                    pv.counts[bucket] += 1;
                 }
             }
-        }
-        if pv.computed_ab.is_some() || ad.zip(ab).is_some_and(|(a, b)| a < b) {
-            // The record's own AB is ignored once AD has been seen first.
-            pv.fmt.retain(|f| f.name != "AB");
         }
 
         if rec.allele_count() > 2 {
@@ -642,7 +669,7 @@ impl Evaluator {
             let mut genic = false;
             let mut highest = impact::NO_IMPACT_ORDER;
             for gf in &self.shared.gene_fields {
-                if let Some((_, _, Some(text))) = raw_info_field(rec, &self.shared.id_names, &gf.csq_field) {
+                if let Some(RawInfo { text: Some(text), .. }) = raw_info_field(rec, &gf.csq_field) {
                     let warnings = &mut self.info_warnings;
                     let h = impact::highest_impact(&text, gf, &self.shared.impact_order, |m| {
                         *warnings += 1;
@@ -664,6 +691,48 @@ impl Evaluator {
         Ok(())
     }
 
+    /// Work upstream does only once sample expressions are about to run:
+    /// derive AB from AD and report a mis-sized AD field.
+    fn prepare_allele_balance(pv: &mut PerVariant, rec: &Record) {
+        let n_samples = rec.sample_count() as usize;
+        let alt_len = (rec.allele_count() as usize).saturating_sub(1);
+        // AB: computed from AD unless an AB field precedes AD in the record.
+        let ad = pv.fmt.iter().position(|f| f.name == "AD");
+        let ab = pv.fmt.iter().position(|f| f.name == "AB");
+        if let Some(ad_pos) = ad {
+            if ab.is_none_or(|ab_pos| ad_pos < ab_pos) && is_int(pv.fmt[ad_pos].ty) {
+                let flat = pv.buffer.integers(rec, "AD").unwrap_or_default();
+                // Upstream checks that AD holds (1 + max(1, ALT count)) values
+                // per sample, then reads it with a stride of (ALT count + 1).
+                // The two differ for records without an ALT allele; the
+                // indexing below reproduces upstream there too.
+                let stride = alt_len + 1;
+                if n_samples > 0 && flat.len() == n_samples * (1 + alt_len.max(1)) {
+                    let at = |k: usize| flat.get(k).copied().unwrap_or(0) as f32;
+                    let computed = (0..n_samples)
+                        .map(|i| {
+                            let r = at(stride * i);
+                            let mut a = at(stride * i + 1);
+                            for j in 2..stride {
+                                a += at(stride * i + j);
+                            }
+                            if r < 0.0 || a < 0.0 { -1.0 } else { a / (a + r).max(1.0) }
+                        })
+                        .collect();
+                    pv.computed_ab = Some(computed);
+                } else {
+                    eprintln!("[slivar] error !!! please decompose and normalize after setting Number=A for the AD field in your VCF header");
+                    eprintln!("         see: https://github.com/brentp/slivar/wiki/decomposing-and-subsetting-vcfs");
+                }
+            }
+        }
+        if pv.computed_ab.is_some() || ad.zip(ab).is_some_and(|(a, b)| a < b) {
+            // The record's own AB is ignored once AD has been seen first.
+            pv.fmt.retain(|f| f.name != "AB");
+        }
+
+    }
+
     /// Evaluate every expression on one variant. `nerrors` counts expression
     /// errors, which upstream tolerates up to a fraction of all variants.
     pub fn evaluate(&mut self, rec: &mut Record, nerrors: &mut usize) -> Result<Vec<ExResult>> {
@@ -680,6 +749,7 @@ impl Evaluator {
             match engine.check(program, &mut host) {
                 Ok(true) => {}
                 Ok(false) => return Ok(Vec::new()),
+                Err(e) if e.unsupported => bail!("{e}\nin expression: {}", program.source),
                 Err(e) => {
                     // Upstream passes the variant when the INFO expression errors.
                     eprintln!("[slivar] error evaluating info expression (this can happen if a field is missing):");
@@ -694,6 +764,7 @@ impl Evaluator {
         if trios.is_empty() && groups.is_empty() && families.is_empty() {
             return Ok(out);
         }
+        Self::prepare_allele_balance(host.pv, host.rec);
         let ids = |idx: &[usize]| -> Vec<String> { idx.iter().map(|&i| shared.samples[i].id.clone()).collect() };
         let warn = |e: &dyn std::fmt::Display, source: &str, host: &VariantHost, nerrors: &mut usize| {
             *nerrors += 1;
@@ -728,6 +799,7 @@ impl Evaluator {
                 match engine.check(&expr.program, &mut host) {
                     Ok(true) => matching.push(trio[0]),
                     Ok(false) => {}
+                    Err(e) if e.unsupported => bail!("{e}\nin expression: {}", expr.program.source),
                     Err(e) => warn(&e, &expr.program.source, &host, nerrors),
                 }
             }
@@ -754,7 +826,8 @@ impl Evaluator {
                             None => bail!("group rows must have a sample in their first column"),
                         },
                         Ok(false) => {}
-                        Err(e) => warn(&e, &expr.program.source, &host, nerrors),
+                        Err(e) if e.unsupported => bail!("{e}\nin expression: {}", expr.program.source),
+                    Err(e) => warn(&e, &expr.program.source, &host, nerrors),
                     }
                 }
             }
@@ -786,6 +859,7 @@ impl Evaluator {
                         }
                     }
                     Ok(false) => {}
+                    Err(e) if e.unsupported => bail!("{e}\nin expression: {}", expr.program.source),
                     Err(e) => warn(&e, &expr.program.source, &host, nerrors),
                 }
             }
@@ -819,7 +893,10 @@ mod tests {
         assert_eq!(allele_value(0), -1); // missing
         assert_eq!(allele_value(2), 0); // REF, unphased
         assert_eq!(allele_value(5), 1); // first ALT, phased
-        assert!(allele_value(i32::MIN + 1) < -1); // vector end
+        assert_eq!(allele_value(i32::MIN + 1), -1073741825); // padding of a haploid call
+
+        assert!(matches!(nums(&[3i32], true), Value::Num(n) if n == 3.0));
+        assert!(matches!(nums(&[3i32], false), Value::Array(_)));
     }
 
     #[test]

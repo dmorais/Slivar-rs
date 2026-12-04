@@ -128,15 +128,28 @@ fn link_relatives(samples: &mut [Sample]) {
 
 /// Keep only pedigree samples present in the VCF, ordered as in the VCF, and
 /// re-link relatives among the kept samples.
+///
+/// As in pedfile: when an id appears on several rows the last row wins, so
+/// there is exactly one entry per VCF sample; `kids` follow pedigree-file
+/// order, and a child listed on several rows appears once per row.
 pub fn match_to_vcf(samples: Vec<Sample>, vcf_samples: &[String]) -> Vec<Sample> {
-    let position: HashMap<&str, usize> = vcf_samples.iter().enumerate().map(|(i, s)| (s.as_str(), i)).collect();
-    let mut kept: Vec<(usize, Sample)> = samples
-        .into_iter()
-        .filter_map(|s| position.get(s.id.as_str()).map(|&i| (i, s)))
-        .collect();
-    kept.sort_by_key(|(i, _)| *i);
-    let mut kept: Vec<Sample> = kept.into_iter().map(|(_, s)| s).collect();
-    link_relatives(&mut kept);
+    let last_row: HashMap<&str, usize> = samples.iter().enumerate().map(|(i, s)| (s.id.as_str(), i)).collect();
+    let mut kept: Vec<Sample> = vcf_samples.iter().filter_map(|id| last_row.get(id.as_str()).map(|&i| samples[i].clone())).collect();
+    let position: HashMap<String, usize> = kept.iter().enumerate().map(|(i, s)| (s.id.clone(), i)).collect();
+    for s in kept.iter_mut() {
+        s.dad = position.get(&s.paternal_id).copied();
+        s.mom = position.get(&s.maternal_id).copied();
+        s.kids.clear();
+    }
+    for row in &samples {
+        let Some(&kid) = position.get(&row.id) else { continue };
+        if let Some(&d) = position.get(&row.paternal_id) {
+            kept[d].kids.push(kid);
+        }
+        if let Some(&m) = position.get(&row.maternal_id) {
+            kept[m].kids.push(kid);
+        }
+    }
     kept
 }
 
@@ -207,5 +220,28 @@ mod tests {
         assert!(m[1].dad_declared());
         assert_eq!(m[0].kids, vec![1]);
         assert!(trio_kids(&m).is_empty());
+    }
+
+    #[test]
+    fn duplicate_ids_keep_one_entry_per_vcf_sample() {
+        // The same parents are listed under two families.
+        let ped = "f1 kid dad mom 1 2\nf1 dad 0 0 1 1\nf1 mom 0 0 2 1\nf2 dad 0 0 1 1\nf2 mom 0 0 2 1\nf2 sib dad mom 2 1\n";
+        let vcf: Vec<String> = ["kid", "dad", "mom", "sib"].iter().map(|s| s.to_string()).collect();
+        let m = match_to_vcf(parse_ped_str(ped).unwrap(), &vcf);
+        let ids: Vec<&str> = m.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, vec!["kid", "dad", "mom", "sib"]);
+        assert_eq!(m[1].family_id, "f2", "the last row for an id wins");
+        assert_eq!(trio_kids(&m), vec![0, 3]);
+        assert_eq!(m[1].kids, vec![0, 3]);
+    }
+
+    #[test]
+    fn kids_follow_pedigree_file_order() {
+        let ped = "f sib dad mom 2 1\nf mom 0 0 2 1\nf kid dad mom 1 2\nf dad 0 0 1 1\n";
+        let vcf: Vec<String> = ["kid", "dad", "mom", "sib"].iter().map(|s| s.to_string()).collect();
+        let m = match_to_vcf(parse_ped_str(ped).unwrap(), &vcf);
+        // VCF positions: kid 0, dad 1, mom 2, sib 3. The ped lists sib first.
+        assert_eq!(m[1].kids, vec![3, 0]);
+        assert_eq!(m[2].kids, vec![3, 0]);
     }
 }

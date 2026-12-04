@@ -1,0 +1,58 @@
+[slivar] 4 samples matched in VCF and PED to be evaluated
+[slivar tsv] warning! didn't find ANN in header in tests/data/review/base.vcf trying other fields
+[slivar tsv] warning! didn't find ANN in header in tests/data/review/base.vcf trying other fields
+[slivar tsv] warning! didn't find CSQ in header in tests/data/review/base.vcf trying other fields
+[slivar tsv] warning! didn't find CSQ in header in tests/data/review/base.vcf trying other fields
+[slivar tsv] warning! didn't find BCSQ in header in tests/data/review/base.vcf trying other fields
+[slivar tsv] warning! didn't find BCSQ in header in tests/data/review/base.vcf trying other fields
+[slivar] warning! found multiallelic site at chr1:300. slivar will do sane things with this, but it's better to decompose
+[slivar] javascript error. this can some times happen when a field is missing.
+error from duktape: unknown attribute:GQ for expression:sample.GQ >= 20
+
+[slivar] occured with variant:chr1	400	.	T	C	30	LowQual;q10	.	GT	0/1	0/0	0/1	./1
+[slivar] continuing execution.
+[slivar] javascript error. this can some times happen when a field is missing.
+error from duktape: unknown attribute:GQ for expression:sample.GQ >= 20
+
+[slivar] occured with variant:chr1	400	.	T	C	30	LowQual;q10	.	GT	0/1	0/0	0/1	./1
+[slivar] continuing execution.
+[slivar] javascript error. this can some times happen when a field is missing.
+error from duktape: unknown attribute:GQ for expression:sample.GQ >= 20
+
+[slivar] occured with variant:chr1	400	.	T	C	30	LowQual;q10	.	GT	0/1	0/0	0/1	./1
+[slivar] continuing execution.
+[slivar] javascript error. this can some times happen when a field is missing.
+error from duktape: unknown attribute:GQ for expression:sample.GQ >= 20
+
+[slivar] occured with variant:chr1	400	.	T	C	30	LowQual;q10	.	GT	0/1	0/0	0/1	./1
+[slivar] continuing execution.
+[slivar] javascript error. this can some times happen when a field is missing.
+error from duktape: unknown attribute:DP for expression:sample.DP > 5
+
+[slivar] occured with variant:chr1	400	.	T	C	30	LowQual;q10	.	GT	0/1	0/0	0/1	./1
+[slivar] continuing execution.
+[slivar] javascript error. this can some times happen when a field is missing.
+error from duktape: unknown attribute:DP for expression:sample.DP > 5
+
+[slivar] occured with variant:chr1	400	.	T	C	30	LowQual;q10	.	GT	0/1	0/0	0/1	./1
+[slivar] continuing execution.
+[slivar] javascript error. this can some times happen when a field is missing.
+error from duktape: unknown attribute:DP for expression:sample.DP > 5
+
+[slivar] occured with variant:chr1	400	.	T	C	30	LowQual;q10	.	GT	0/1	0/0	0/1	./1
+[slivar] continuing execution.
+[slivar] javascript error. this can some times happen when a field is missing.
+error from duktape: unknown attribute:DP for expression:sample.DP > 5
+
+[slivar] occured with variant:chr1	400	.	T	C	30	LowQual;q10	.	GT	0/1	0/0	0/1	./1
+[slivar] continuing execution.
+[slivar] javascript error. this can some times happen when a field is missing.
+error from duktape: unknown attribute:GQ for expression:sample.GQ >= 20
+
+[slivar] occured with variant:chr1	600	.	TA	T	99	PASS	DP=100;GENE=XYZ	GT:DP	0/1:9	0/1:9	0/1:9	0/0:9
+[slivar] continuing execution.
+[slivar] not reporting further errors.
+[slivar] error !!! please decompose and normalize after setting Number=A for the AD field in your VCF header
+         expected 2 values per sample for 'AD' field, but got 1.0 for variant: chr2:100:A:
+         see: https://github.com/brentp/slivar/wiki/decomposing-and-subsetting-vcfs
+[slivar] Finished. evaluated 10 total variants and wrote 10 variants that passed your slivar expressions.

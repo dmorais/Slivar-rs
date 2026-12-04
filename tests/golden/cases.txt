@@ -29,3 +29,55 @@ subset_duo|--pass-only -v tests/data/ashk-trio.vcf.gz --ped tests/data/duo-missi
 info_missing_field|--info "INFO.NOT_A_FIELD > 1" -v tests/data/bug.vcf
 # two families, one without an affected member, plus variant-level attributes
 two_families|--pass-only -v tests/data/ashk-trio.vcf.gz --ped tests/data/two-families.ped --info "variant.call_rate == 1 && variant.aaf > 0.4 && variant.QUAL > 500 && !variant.is_multiallelic && variant.REF.length == 1" --family-expr "allhet:fam.every(function(s) { return s.het && s.GQ >= 99 })" --family-expr "anyhom:fam.some(function(s) { return s.hom_alt })"
+# ---- cases from the independent review (2026-12-04); inputs in tests/data/review ----
+# H1: a sample with a missing AD/DP vector must not shift the other samples' values
+rv_ad_missing|-v tests/data/review/admiss.vcf --ped tests/data/review/base.ped --sample-expr "ab_het:sample.het && sample.AB > 0.2 && sample.AB < 0.8" --sample-expr "ab0:sample.AB == 0" --sample-expr "ab1:sample.AB == 1" --sample-expr "alt9:sample.AD[1] == 9" --trio "denovo:kid.het && kid.AB > 0.2 && mom.hom_ref && mom.AB < 0.02 && (dad.unknown || dad.hom_ref)"
+# (no AB expression here: base.vcf has records without AD, where upstream serves the previous record's AB; see README "Known differences")
+rv_first_sample_missing|-v tests/data/review/base.vcf --ped tests/data/review/base.ped --sample-expr "gq:sample.GQ >= 20" --sample-expr "dp:sample.DP > 5"
+# H2: haploid and bare '.' genotypes
+rv_ploidy_trio|-v tests/data/review/ploidy.vcf --ped tests/data/review/base.ped --trio "dn:kid.het && dad.hom_ref" --trio "x:kid.hom_alt || kid.alts==1"
+rv_ploidy_sample|-v tests/data/review/ploidy.vcf --ped tests/data/review/base.ped --sample-expr "het:sample.het" --sample-expr "homalt:sample.hom_alt" --sample-expr "unk:sample.unknown" --sample-expr "gt0:sample.GT[0] == 1" --sample-expr "gtlen:sample.GT.length == 2" --sample-expr "pad:sample.GT[1] < -1000"
+rv_ploidy_counts|-v tests/data/review/ploidy.vcf --info "variant.num_het == 2"
+rv_ploidy_callrate|-v tests/data/review/ploidy.vcf --info "variant.call_rate == 1"
+# H3: INFO fields declared Number=A are arrays even with one value
+rv_info_ac_index|-v tests/data/ashk-trio.vcf.gz --info "INFO.AC[0] == 1"
+rv_info_af_index|-v tests/data/ashk-trio.vcf.gz --info "INFO.AF[0] < 0.2"
+rv_info_ac_length|-v tests/data/ashk-trio.vcf.gz --info "INFO.AC.length == 1"
+rv_info_af_coerce|-v tests/data/ashk-trio.vcf.gz --info "INFO.AF < 0.2"
+rv_info_typeof|-v tests/data/ashk-trio.vcf.gz --info "typeof INFO.AF == 'object' && typeof INFO.DP == 'number' && INFO.AC + 1 == 21 && INFO.AF == INFO.AF"
+rv_array_identity|-v tests/data/ashk-trio.vcf.gz --ped tests/data/ashk-trio.ped --pass-only --sample-expr "same:sample.AD == sample.AD && variant.ALT == variant.ALT && !(INFO.AF != INFO.AF)" --region 1:1-900000
+# H4: duplicate sample ids in the pedigree
+rv_dup_ped_two_families|-v tests/data/review/base2.vcf --ped tests/data/review/dup2.ped --trio "dn:kid.het && dad.hom_ref && mom.hom_ref" --trio "momhom:mom.hom_alt"
+rv_dup_ped_row|-v tests/data/review/base2.vcf --ped tests/data/review/dup.ped --trio "dn:kid.het && dad.hom_ref && mom.hom_ref" --trio "momhom:mom.hom_alt" --sample-expr "het:sample.het"
+# H5: --region with a pedigree that lists only some VCF samples
+rv_region_subset_duo|-v tests/data/ashk-trio.vcf.gz --ped tests/data/duo-missing-dad.ped --region 1:1-800000 --sample-expr "het:sample.het"
+rv_region_subset_two|-v tests/data/ashk-trio.vcf.gz --ped tests/data/review/two.ped --region 1:1-800000 --sample-expr "het:sample.het && sample.AB > 0.3"
+# H6: contigs not declared in the header
+rv_no_contig_lines|-v tests/data/review/noctg.vcf --ped tests/data/review/base.ped --trio "x:kid.het && variant.CHROM == 'chr2'"
+rv_undeclared_contig|-v tests/data/review/undef_ctg.vcf --ped tests/data/review/base.ped --trio "x:kid.het"
+# M3: missing QUAL is NaN
+rv_qual_lt|-v tests/data/review/base2.vcf --info "variant.QUAL < 30"
+rv_qual_ge|-v tests/data/review/base2.vcf --info "variant.QUAL >= 0"
+rv_qual_nan|-v tests/data/review/base2.vcf --info "variant.QUAL != variant.QUAL"
+# M4: region forms
+rv_region_empty_contig|-v tests/data/ashk-trio.vcf.gz --ped tests/data/ashk-trio.ped --trio "h:kid.het" --region 3
+rv_region_open_end|-v tests/data/ashk-trio.vcf.gz --ped tests/data/ashk-trio.ped --trio "h:kid.het" --region 1:69511-
+rv_region_open_start|-v tests/data/ashk-trio.vcf.gz --ped tests/data/ashk-trio.ped --trio "h:kid.het" --region 1:-69511
+rv_region_colon_only|-v tests/data/ashk-trio.vcf.gz --ped tests/data/ashk-trio.ped --trio "h:kid.het" --region 2:
+rv_region_two_intervals|-v tests/data/ashk-trio.vcf.gz --ped tests/data/ashk-trio.ped --trio "h:kid.het" --region 1:65797-65872,1:762273
+rv_region_bed|-v tests/data/ashk-trio.vcf.gz --ped tests/data/ashk-trio.ped --trio "h:kid.het" --region tests/data/review/r1.bed
+rv_region_bed_gz|-v tests/data/ashk-trio.vcf.gz --ped tests/data/ashk-trio.ped --trio "h:kid.het" --region tests/data/review/r1.bed.gz
+rv_region_bed_empty_contig|-v tests/data/ashk-trio.vcf.gz --ped tests/data/ashk-trio.ped --trio "h:kid.het" --region tests/data/review/r2.bed
+# M5: error paths that must be an error, not a crash
+rv_region_no_index|-v tests/data/review/base2.vcf --ped tests/data/review/base.ped --region chr1 --trio "h:kid.het"
+# M6: a pedigree matching no VCF sample gives a sites-only output
+rv_ped_matches_nothing|-v tests/data/review/base2.vcf --ped tests/data/review/none.ped --sample-expr "h:sample.het"
+# M10: kids keep pedigree-file order
+rv_kids_order|-v tests/data/review/base2.vcf --ped tests/data/review/ord.ped --sample-expr "k0:'kids' in sample && sample.kids.length > 0 && sample.kids[0].id == 'kid'" --sample-expr "k1:'kids' in sample && sample.kids.length > 1 && sample.kids[1].het"
+# M1/M2: completion values and var semantics on real data
+rv_if_statement|--pass-only -v tests/data/ashk-trio.vcf.gz --ped tests/data/ashk-trio.ped --trio "a:if (kid.het) { mom.hom_ref && dad.hom_ref } else { false }"
+rv_var_in_loop|--pass-only -v tests/data/ashk-trio.vcf.gz --ped tests/data/ashk-trio.ped --trio "c:var n = 0; for (var i = 0; i < kid.AD.length; i++) { var big; if (kid.AD[i] > 20) { big = true } } big === true"
+# M9: strict mode rejects assignment to an undeclared variable
+rv_strict_assign|-v tests/data/review/base2.vcf --ped tests/data/review/base.ped --trio "s:x = 5; x > 3" --trio "h:kid.het"
+# an expression starting with '-'
+rv_leading_minus|-v tests/data/review/one.vcf --info "-INFO.DP == -30"

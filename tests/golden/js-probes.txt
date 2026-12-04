@@ -1,0 +1,525 @@
+debug(1+1); true
+debug(0.1+0.2); true
+debug(1/3); true
+debug(1e21); true
+debug(1e-7); true
+debug(123456789012345680000); true
+debug(-0); true
+debug(1/0); true
+debug(-1/0); true
+debug(0/0); true
+debug(5%3); true
+debug(-5%3); true
+debug(5.5%2); true
+debug(2**10); true
+debug(7/2|0); true
+debug(1<<31); true
+debug(1<<32); true
+debug(-1>>>0); true
+debug(-1>>1); true
+debug(5&3); true
+debug(5|3); true
+debug(5^3); true
+debug(~5); true
+debug('a'+1); true
+debug(1+'a'); true
+debug(1+2+'a'); true
+debug('a'+1+2); true
+debug('3'*'4'); true
+debug('3'-1); true
+debug('3'+1); true
+debug(+'3'); true
+debug(+''); true
+debug(+'abc'); true
+debug(+' 12 '); true
+debug(+'0x10'); true
+debug(+'1e3'); true
+debug(-'3'); true
+debug(true+1); true
+debug(true+true); true
+debug(null+1); true
+debug(undefined+1); true
+debug('a'+null); true
+debug('a'+undefined); true
+debug('a'+true); true
+debug([1,2]+'x'); true
+debug([1,2]+[3]); true
+debug([]+[]); true
+debug({}+'x'); true
+debug([1,[2,3]]); true
+debug([null,undefined,1]); true
+debug({a:1}); true
+debug(null); true
+debug(undefined); true
+debug(true); true
+debug(function(){return 1}); true
+debug(1==1); true
+debug(1=='1'); true
+debug(1==='1'); true
+debug(0==''); true
+debug(0=='0'); true
+debug(''=='0'); true
+debug(null==undefined); true
+debug(null===undefined); true
+debug(null==0); true
+debug(null==false); true
+debug(undefined==0); true
+debug(NaN==NaN); true
+debug(NaN!=NaN); true
+debug(true==1); true
+debug(true=='1'); true
+debug(true=='true'); true
+debug([1]==1); true
+debug([1,2]=='1,2'); true
+debug([]==false); true
+debug([]==[]); true
+debug({}=={}); true
+debug('a'<'b'); true
+debug('a'<'B'); true
+debug('10'<'9'); true
+debug('10'<9); true
+debug(10<'9'); true
+debug('abc'<5); true
+debug(null<1); true
+debug(null>=0); true
+debug(undefined<1); true
+debug(undefined>=0); true
+debug(NaN<1); true
+debug(NaN>=1); true
+debug(true>0); true
+debug([2]>1); true
+debug('a'>='a'); true
+debug(1<2<3); true
+debug(3>2>1); true
+debug(1&&2); true
+debug(0&&2); true
+debug(''&&2); true
+debug(null||'x'); true
+debug(0||''); true
+debug(0||null||'z'); true
+debug(NaN||5); true
+debug('0'&&'yes'); true
+debug([]&&'arr'); true
+debug({}&&'obj'); true
+debug(!''); true
+debug(!'0'); true
+debug(![]); true
+debug(!NaN); true
+debug(!!-0); true
+debug(typeof 1); true
+debug(typeof 'a'); true
+debug(typeof null); true
+debug(typeof undefined); true
+debug(typeof []); true
+debug(typeof {}); true
+debug(typeof function(){}); true
+debug(typeof notdefined); true
+debug(typeof true); true
+debug(typeof INFO); true
+debug(typeof INFO.DP); true
+debug(typeof variant.ALT); true
+debug(typeof Math); true
+debug(typeof Math.max); true
+debug(typeof debug); true
+debug(1,2); true
+debug('a','b',3); true
+debug(); true
+1
+'true'
+'a'
+[]
+({})
+null
+undefined
+0
+NaN
+true
+false
+1==1
+INFO.DP
+INFO.DB
+INFO.DP > 10 ? 1 : 0
+INFO.DP && true
+true && INFO.DP
+INFO.DB && INFO.GENE
+INFO.GENE == 'ABC'
+!!INFO.GENE
+var x = 5; x > 3
+var x = 5; x > 3;
+var x = 5;
+x = 5; x > 3
+y > 3
+var y; y === undefined
+if (INFO.DP > 10) { true } else { false }
+if (INFO.DP > 100) { true }
+if (INFO.DP > 100) { true } else { false }
+true; var z = 1;
+true; ;
+true; {}
+true; if(false){false}
+false; if(true){}
+true; for(var i=0;i<2;i++){}
+true; for(var i=0;i<2;i++){ i }
+var r = false; for(var i=0;i<3;i++){ r = i == 2 } r
+var r = false; for(var i=0;i<3;i++){ r = i == 2 }
+false; while(false){}
+true; function f(){ return false }
+function f(){ return true } f()
+function f(){ return true }; f()
+f(); function f(){ return true }
+(function(){ return true })()
+(function(){ return INFO.DP > 10 })()
+(function(){ })()
+(() => true)()
+((a, b) => a + b == 3)(1, 2)
+(function(a, b){ return b === undefined })(1)
+(function(a){ return arguments.length == 3 })(1,2,3)
+(function(a){ return a == 1 })(1,2,3)
+var f = function(n){ return n <= 1 ? 1 : n * f(n-1) }; f(5) == 120
+function mk(){ var c = 0; return function(){ c += 1; return c } } var g = mk(); g(); g() == 2
+var a = []; for (var i = 0; i < 3; i++) { a.push(function(){ return i }) } a[0]() == 3
+var a = []; for (let i = 0; i < 3; i++) { a.push(function(){ return i }) } a[0]() == 0
+debug(typeof h); var h = 1; true
+debug(hh); var hh = 1; true
+debug(typeof fn2); function fn2(){}; true
+{ var blockv = 1 } blockv == 1
+{ let blockl = 1 } typeof blockl == 'undefined'
+let q = 1; { let q = 2 } q == 1
+const k = 1; k = 2; true
+var u = 1; var u; u == 1
+var o = {a: 1, 'b': 2, 3: 4}; o.a + o.b + o[3] == 7
+var o = {a: 1}; o.c === undefined
+var o = {a: 1}; 'a' in o && !('c' in o)
+var o = {a: {b: {c: 5}}}; o.a.b.c == 5
+var o = {}; o.x = 3; o['y'] = 4; o.x + o.y == 7
+var o = {a:1}; delete o.a; !('a' in o)
+var a = [1,2,3]; a.length == 3
+var a = [1,2,3]; a[5] === undefined
+var a = [1,2,3]; a[-1] === undefined
+var a = [1,2,3]; a['1'] == 2
+var a = [1,2,3]; a[1.0] == 2
+var a = []; a[2] = 1; a.length == 3
+var a = [1,2,3]; a.length = 1; a.length == 1
+1 in [5,6]
+2 in [5,6]
+'length' in [5,6]
+'DP' in INFO
+'XX' in INFO
+'DP' in variant
+'POS' in variant
+'INFO' in variant
+0 in variant.ALT
+var s = 0; for (var v of [1,2,3]) { s += v } s == 6
+var s = ''; for (var k in {a:1,b:2}) { s += k } s == 'ab'
+var s = ''; for (var k in [7,8]) { s += k } s == '01'
+var i = 0; while (true) { i++; if (i > 5) break } i == 6
+var i = 0, s = 0; while (i < 5) { i++; if (i % 2) continue; s += i } s == 6
+var i = 0; do { i++ } while (i < 3); i == 3
+var x = 1; x++ == 1 && x == 2
+var x = 1; ++x == 2
+var x = 1; x-- ; --x == -1
+var x = 5; x += 2; x -= 1; x *= 3; x /= 2; x %= 5; x == 4
+var x = 'a'; x += 1; x == 'a1'
+var x; x = x || 5; x == 5
+1, 2, true
+(1, false)
+void 0 === undefined
+true ? false ? 1 : true : 3
+!(1 > 2) && !(2 < 1)
+1 < 2 == true
+'b' > 'a' === true
+null == undefined && null !== undefined
+throw 'boom'
+throw new Error('x')
+undefinedFunction()
+INFO.nope
+INFO.nope == undefined
+variant.nope
+null.x
+undefined.x
+(void 0).x
+var o = {}; o.a.b
+'abc'.nope === undefined
+(5).nope === undefined
+INFO.DP.nope === undefined
+INFO.GENE.length == 3
+INFO.DP.toFixed(1) == '30.0'
+INFO.AF.toFixed(2) == '0.50'
+(0.000001234).toFixed(8) == '0.00000123'
+(1234.5678).toFixed(0) == '1235'
+(0.5).toFixed(0) == '1'
+(1.005).toFixed(2) == '1.00'
+(255).toString(16) == 'ff'
+(255).toString() == '255'
+(1.5).toString() == '1.5'
+String(12) === '12'
+String(null) === 'null'
+Number('12') === 12
+Number('') === 0
+Number(null) === 0
+Number(undefined) !== Number(undefined)
+Boolean('') === false
+Boolean('0') === true
+parseInt('12px') == 12
+parseInt('abc') != parseInt('abc')
+parseInt('0x1f') == 31
+parseInt('101', 2) == 5
+parseInt(' 42 ') == 42
+parseInt('3.9') == 3
+parseInt(3.9) == 3
+parseInt('-7') == -7
+parseFloat('3.5abc') == 3.5
+parseFloat('.5') == 0.5
+parseFloat('1e3') == 1000
+parseFloat('abc') != parseFloat('abc')
+isNaN('abc')
+isNaN('12')
+isNaN(undefined)
+isNaN(null)
+isFinite(1/0)
+isFinite(5)
+Number.isInteger(5)
+Number.isNaN(NaN)
+Number.MAX_SAFE_INTEGER > 1
+Number.MAX_VALUE > 1
+Infinity > 1
+-Infinity < 1
+NaN != NaN
+'a,b,c'.replace(/,/g, ';') == 'a;b;c'
+'a,b,c'.replace(',', ';') == 'a;b,c'
+'a,b,c'.replace(/,/, ';') == 'a;b,c'
+'aXbxc'.replace(/x/gi, '-') == 'a-b-c'
+'abc'.replace(/(b)/, '[$1]') == 'a[b]c'
+'abc'.replace('b', '$&$&') == 'abbc'
+'abc'.replace(/b/, function(m){ return m.toUpperCase() }) == 'aBc'
+/abc/i.test('xABCx')
+/^a.c$/.test('abc')
+/a|b/.test('zzb')
+/\d+/.test('ab12')
+/[A-Z]{2,}/.test('aBCd')
+/\bfoo\b/.test('a foo b')
+/a\/b/.test('a/b')
+/^\s*$/.test('  ')
+/HIGH|MODERATE/.test(INFO.GENE)
+/abc/.test(INFO.GENE)
+/ABC/.test(INFO.GENE)
+/3/.test(INFO.DP)
+/true/.test(INFO.DB)
+/x/.test(undefined)
+/undefined/.test(undefined)
+/null/.test(null)
+'a1b22'.match(/\d+/)[0] == '1'
+'a1b22'.match(/\d+/g).length == 2
+'a1b22'.match(/z/) === null
+'a1b22'.match(/(\w)(\d)/)[2] == '1'
+'a1b22'.match(/\d+/).index == 1
+'a1b22'.search(/\d/) == 1
+'a,b,,c'.split(',').length == 4
+'a,b,,c'.split(',', 2).length == 2
+'abc'.split('').length == 3
+'a1b2c'.split(/\d/).length == 3
+'a b'.split(' ')[1] == 'b'
+''.split(',').length == 1
+'abc'.split().length == 1
+'abc'.indexOf('c') == 2
+'abc'.indexOf('') == 0
+'abcabc'.indexOf('c', 3) == 5
+'abcabc'.lastIndexOf('c') == 5
+'abc'.includes('b')
+'abc'.startsWith('ab')
+'abc'.endsWith('bc')
+'abc'.charAt(1) == 'b'
+'abc'.charCodeAt(1) == 98
+'abc'[1] == 'b'
+'abc'.slice(1) == 'bc'
+'abc'.slice(-1) == 'c'
+'abc'.slice(0, -1) == 'ab'
+'abc'.substring(-1) == 'abc'
+'abc'.substring(2, 0) == 'ab'
+'abc'.substring(1) == 'bc'
+'abc'.substr(1, 1) == 'b'
+'abc'.substr(-2) == 'bc'
+' a '.trim() == 'a'
+'aBc'.toUpperCase() == 'ABC'
+'aBc'.toLowerCase() == 'abc'
+'abc'.concat('d', 1) == 'abcd1'
+'ab'.repeat(2) == 'abab'
+'abc'.length == 3
+'a' + 'b' === 'ab'
+'abc'.toString() === 'abc'
+'5'.padStart(3, '0') == '005'
+'a-b'.split('-').join('+') == 'a+b'
+'x'.localeCompare('y') < 0
+[3,1,2].sort()[0] == 1
+[3,1,2].sort(function(a,b){return b-a})[0] == 3
+[1,2,3].reverse()[0] == 3
+[1,2,3].indexOf(2) == 1
+[1,2,3].indexOf('2') == -1
+[1,2,3].lastIndexOf(3) == 2
+[1,2,3].includes(2)
+[1,2,3].join('-') == '1-2-3'
+[1,2,3].join() == '1,2,3'
+[1,[2,3]].join(';') == '1;2,3'
+[1,null,undefined,2].join('-') == '1---2'
+[1,2,3].slice(1).length == 2
+[1,2,3].slice(-2)[0] == 2
+[1,2,3].slice(1,2)[0] == 2
+[1,2,3].concat([4],[5,6]).length == 6
+[1,2,3].concat(4).length == 4
+[1,2,3].map(function(x){return x*2})[2] == 6
+[1,2,3].map(function(x,i){return i})[2] == 2
+[1,2,3].map(function(x,i,arr){return arr.length})[0] == 3
+[1,2,3].filter(function(x){return x>1}).length == 2
+[1,2,3].every(function(x){return x>0})
+[].every(function(x){return false})
+[].some(function(x){return true})
+[1,2,3].some(function(x){return x>2})
+[1,2,3].reduce(function(a,b){return a+b}) == 6
+[1,2,3].reduce(function(a,b){return a+b}, 10) == 16
+[1,2,3].reduce(function(a,b,i){return a+i}, 0) == 3
+[[1,2],[3]].reduce(function(a,b){return a.concat(b)}, []).length == 3
+[1,2,3].reduceRight(function(a,b){return a+b}) == 6
+[1,2,3].find(function(x){return x>1}) == 2
+[1,2,3].findIndex(function(x){return x>1}) == 1
+var a=[1,2,3]; a.pop() == 3 && a.length == 2
+var a=[1,2,3]; a.shift() == 1 && a.length == 2
+var a=[1,2,3]; a.unshift(0) == 4 && a[0] == 0
+var a=[1,2,3]; a.push(4,5) == 5
+var a=[1,2,3]; a.splice(1,1); a.length == 2
+var a=[1,2,3]; var s=0; a.forEach(function(x){s+=x}); s == 6
+[1,2,3].toString() == '1,2,3'
+Array.isArray([1])
+Array.isArray(variant.ALT)
+Array.isArray(INFO.IV)
+[1,2,3].length == 3
+[,1].length == 2
+[1,2,3].every(function(x){return x}) === true
+[1,0].every(function(x){return x}) === false
+[0,'a'].some(function(x){return x}) === true
+Object.keys({a:1,b:2}).length == 2
+Object.keys(INFO).length > 0
+JSON.stringify({a:1}) == '{"a":1}'
+JSON.stringify([1,'a']) == '[1,"a"]'
+JSON.parse('[1,2]').length == 2
+Math.max(1,2,3) == 3
+Math.min(1,2,3) == 1
+Math.max() < 0
+Math.max(1,'3') == 3
+Math.max.apply(null, [1,2,3]) == 3
+Math.abs(-2) == 2
+Math.floor(-1.5) == -2
+Math.ceil(1.2) == 2
+Math.round(2.5) == 3
+Math.round(-2.5) == -2
+Math.round(1.4) == 1
+Math.sqrt(9) == 3
+Math.pow(2, 3) == 8
+Math.log(Math.E) == 1
+Math.log10(100) == 2
+Math.log2(8) == 3
+Math.exp(0) == 1
+Math.trunc(1.7) == 1
+Math.sign(-3) == -1
+Math.random() < 1
+Math.PI > 3.14
+Math.LN2 > 0.69
+Math.SQRT2 > 1.41
+Math.hypot(3,4) == 5
+Math.cbrt(27) == 3
+Math.sin(0) == 0
+Math.atan2(0, 1) == 0
+Date.now() > 0
+new Date().getTime() > 0
+INFO['DP'] > 10
+INFO["D" + "P"] > 10
+variant['INFO']['DP'] > 10
+variant.INFO.GENE == 'ABC'
+INFO.DP < Infinity
+INFO.DP > 10 // comment
+/* c */ INFO.DP > 10
+INFO.DP > 10;
+INFO.DP > 10;;
+(INFO.DP > 10)
+ INFO.DP > 10 
+INFO.DP>10&&INFO.GENE=='ABC'||false
+INFO.x = 5; INFO.x == 5
+INFO.DP = 5; INFO.DP == 5
+variant.foo = 1; true
+typeof INFO.nope == 'undefined'
+INFO.hasOwnProperty('DP')
+INFO.DP.toString() == '30'
+INFO.DP + '' === '30'
+'' + INFO.AF === '0.5'
+INFO.AF * 2 == 1
+INFO.AF + 1 == 1.5
+INFO.IV + '' == '3,1,2'
+INFO.IV.join('-') == '3-1-2'
+INFO.IV.length == 3 && INFO.IV[2] == 2
+INFO.IV.indexOf(1) == 1
+INFO.IV.some(function(v){ return v > 2 })
+INFO.IV.sort()[0] == 1
+INFO.DB === true
+INFO.DB == 1
+INFO.GENE.toLowerCase() == 'abc'
+INFO.GENE.indexOf('B') == 1
+INFO.GENE[0] == 'A'
+INFO.GENE < 'B'
+variant.ALT == 'G'
+variant.ALT[0] == 'G' && variant.ALT.length == 1
+variant.ALT.indexOf('G') == 0
+variant.REF + '>' + variant.ALT == 'A>G'
+variant.CHROM + ':' + variant.POS == 'chr1:100'
+variant.CHROM == 'chr1' && variant.start + 1 == variant.POS
+variant.FILTER == "PASS"
+variant.ID.indexOf('rs') == 0
+variant.QUAL === 50
+'call_rate' in variant
+variant.call_rate
+variant.aaf
+variant.is_multiallelic === false
+true === !false
+undefined === void 0 || true
+NaN !== NaN
+var undefined = 5; true
+"use strict"; true
+'use strict'; INFO.DP > 10
+0x1F == 31
+010 == 8
+1e3 == 1000
+.5 == 0.5
+5..toString() == '5'
+'\x41' == 'A'
+'A' == 'A'
+'a\tb'.length == 3
+"it's" == 'it\'s'
+`a${1+1}b` == 'a2b'
+label: for(;;){ break label } true
+with (INFO) { DP > 10 }
+eval('1+1') == 2
+this === undefined
+typeof this
+(function(){ return this === undefined })()
+[1,2,3].indexOf(2) > 0 ? true : false
+INFO.DP > 10 ? INFO.GENE == 'ABC' : false
+!INFO.DB == false
+!!INFO.DP
++INFO.GENE != +INFO.GENE
+INFO.DP / 0 == Infinity
+INFO.DP % 7 == 2
+-INFO.DP == -30
+INFO.DP >= 30 && INFO.DP <= 30
+INFO.DP != 30 || INFO.DP !== 30
+var ok = INFO.DP > 10
+var ok = INFO.DP > 10;
+INFO.DP > 100; var ok = true
+var a = true, b = 1
+for (var i = 0; i < 1; i++) { true }
+while (false) {} 
+INFO.DP > 10; function f(){}
+if (true) true
+if (false) true
+{ true }
+{ INFO.DP > 10 }
+true; { }
+true; if (true) { false }
+var i = 0; while (i < 3) { i++; i == 3 }

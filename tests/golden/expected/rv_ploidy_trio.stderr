@@ -1,0 +1,9 @@
+[slivar] 4 samples matched in VCF and PED to be evaluated
+[slivar tsv] warning! didn't find ANN in header in tests/data/review/ploidy.vcf trying other fields
+[slivar tsv] warning! didn't find ANN in header in tests/data/review/ploidy.vcf trying other fields
+[slivar tsv] warning! didn't find CSQ in header in tests/data/review/ploidy.vcf trying other fields
+[slivar tsv] warning! didn't find CSQ in header in tests/data/review/ploidy.vcf trying other fields
+[slivar tsv] warning! didn't find BCSQ in header in tests/data/review/ploidy.vcf trying other fields
+[slivar tsv] warning! didn't find BCSQ in header in tests/data/review/ploidy.vcf trying other fields
+[slivar] evaluating on 2 trios
+[slivar] Finished. evaluated 6 total variants and wrote 6 variants that passed your slivar expressions.

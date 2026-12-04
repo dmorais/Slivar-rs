@@ -1,0 +1,40 @@
+##fileformat=VCFv4.2
+##FILTER=<ID=PASS,Description="All filters passed">
+##FILTER=<ID=LowQual,Description="lq">
+##FILTER=<ID=q10,Description="lq">
+##contig=<ID=chr1,length=1000000>
+##contig=<ID=chr2,length=1000000>
+##INFO=<ID=DP,Number=1,Type=Integer,Description="depth">
+##INFO=<ID=AF,Number=A,Type=Float,Description="af">
+##INFO=<ID=AC,Number=A,Type=Integer,Description="ac">
+##INFO=<ID=FS,Number=1,Type=Float,Description="fs">
+##INFO=<ID=DB,Number=0,Type=Flag,Description="db">
+##INFO=<ID=GENE,Number=1,Type=String,Description="gene">
+##INFO=<ID=LIST,Number=.,Type=String,Description="list">
+##INFO=<ID=IV,Number=.,Type=Integer,Description="iv">
+##INFO=<ID=FV,Number=.,Type=Float,Description="fv">
+##FORMAT=<ID=GT,Number=1,Type=String,Description="gt">
+##FORMAT=<ID=AD,Number=R,Type=Integer,Description="ad">
+##FORMAT=<ID=DP,Number=1,Type=Integer,Description="dp">
+##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="gq">
+##FORMAT=<ID=PL,Number=G,Type=Integer,Description="pl">
+##FORMAT=<ID=VAF,Number=1,Type=Float,Description="vaf">
+##FORMAT=<ID=FT,Number=1,Type=String,Description="ft">
+##FORMAT=<ID=AB,Number=1,Type=Float,Description="ab">
+##FORMAT=<ID=FV,Number=.,Type=Float,Description="x">
+##FORMAT=<ID=SV,Number=.,Type=String,Description="x">
+##INFO=<ID=I2,Number=2,Type=Integer,Description="x">
+##INFO=<ID=F1,Number=1,Type=Float,Description="x">
+##INFO=<ID=S2,Number=2,Type=String,Description="x">
+##INFO=<ID=BIG,Number=1,Type=Integer,Description="x">
+##INFO=<ID=CH,Number=1,Type=Character,Description="x">
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	kid	dad	mom	sib
+chr1	100	.	A	G	50	PASS	AF=.;DP=.;FS=.;AC=.;IV=.;FV=.;GENE=.;LIST=.	GT:DP:GQ:AD:VAF:PL	0/1:.:10:5,5:.:1,2,3	0/0:12:.:3,3:0.5:.,.,.	1/1:5:5:.,7:0.1:0,.,5	./.:6:6:1,.:.:.,.,.
+chr1	200	.	A	G	50	PASS	I2=1,2;F1=1e-10;S2=a,b;BIG=2000000000;CH=x;IV=.,5;FV=0.5,.;AC=0;AF=0	GT:FV:SV:DP	0/1:1.5,2.5:a,b:300	0/0:.,.:.:70000	1/1:3.5,.:c:-5	0/1:1e30,.:d,e,f:0
+chr1	300	.	A	G	50	PASS	I2=1;F1=3.4e38;BIG=-2147483647;DP=100000;FS=-0.0;AF=1e-45	GT:DP:GQ	1|0:1:1	0|0:2:2	1|1:3:3	.|.:4:4
+chr1	400	.	A	G	50	PASS	DP=1	DP:GQ	1:1	2:2	3:3	4:4
+chr1	500	.	A	G	50	PASS	DP=1	GT:DP	0/1:1	0/0:2	0/0:3	0/0:4
+chr1	600	.	A	G	50	PASS	DP=1	.	.	.	.	.
+chr1	700	.	A	G,T,C	50	PASS	DP=1;AF=0.1,0.2,0.3	GT:AD	0/3:5,0,0,5	2/3:0,0,4,4	1/1:0,9,0,0	0/0:9,0,0,0
+chr1	800	.	A	*	50	PASS	DP=1	GT:AD	0/1:5,5	1/1:0,4	0/0:9,0	0/0:9,0
+chr1	900	.	N	<NON_REF>	.	PASS	DP=1	GT:AD:DP	0/0:5,0:5	0/0:4,0:4	0/0:9,0:9	0/0:9,0:9

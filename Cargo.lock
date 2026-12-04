@@ -1138,6 +1138,7 @@ dependencies = [
  "anyhow",
  "clap",
  "flate2",
+ "libc",
  "oxc_allocator",
  "oxc_ast",
  "oxc_parser",

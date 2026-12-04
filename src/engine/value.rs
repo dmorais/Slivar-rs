@@ -27,8 +27,21 @@ pub enum Native {
     ParseFloat,
     ParseInt,
     IsNaN,
+    IsFinite,
     Number,
     String,
+    Boolean,
+    /// `Error(message)`, also reachable as `new Error(message)`.
+    Error,
+    /// The `Array` and `Object` globals, for `Array.isArray` and `Object.keys`.
+    Array,
+    Object,
+}
+
+/// A regular expression literal with the one flag that changes method results.
+pub struct JsRegex {
+    pub re: regex::Regex,
+    pub global: bool,
 }
 
 pub type ObjectRef = Rc<RefCell<Vec<(Rc<str>, Value)>>>;
@@ -56,7 +69,7 @@ pub enum Value {
     Closure(Rc<Closure>),
     Native(Native),
     Host(HostObj),
-    Regex(Rc<regex::Regex>),
+    Regex(Rc<JsRegex>),
 }
 
 impl fmt::Debug for Value {
@@ -67,18 +80,34 @@ impl fmt::Debug for Value {
 
 /// An uncaught JavaScript-level error (a `throw`, a type error, an unknown attribute).
 #[derive(Debug, Clone)]
-pub struct JsError(pub String);
+pub struct JsError {
+    pub msg: String,
+    /// True when the expression used a JavaScript feature this engine lacks.
+    /// Such an error must stop the run: counting it as an ordinary
+    /// per-variant error would silently report "no match" for every variant.
+    pub unsupported: bool,
+}
+
+impl JsError {
+    pub fn new(msg: impl Into<String>) -> Self {
+        JsError { msg: msg.into(), unsupported: false }
+    }
+}
 
 impl fmt::Display for JsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.msg)
     }
 }
 
 pub type JsResult<T> = Result<T, JsError>;
 
 pub fn err<T>(msg: impl Into<String>) -> JsResult<T> {
-    Err(JsError(msg.into()))
+    Err(JsError::new(msg))
+}
+
+pub fn unsupported<T>(what: impl Into<String>) -> JsResult<T> {
+    Err(JsError { msg: format!("not supported by slivar-rs: {}", what.into()), unsupported: true })
 }
 
 pub fn number_to_string(n: f64) -> String {
@@ -88,6 +117,13 @@ pub fn number_to_string(n: f64) -> String {
         if n > 0.0 { "Infinity".into() } else { "-Infinity".into() }
     } else if n == 0.0 {
         "0".into()
+    } else if n.abs() >= 1e21 || n.abs() < 1e-6 {
+        // JavaScript switches to exponent notation here, with an explicit sign.
+        let text = format!("{n:e}");
+        match text.split_once('e') {
+            Some((mantissa, exp)) if !exp.starts_with('-') => format!("{mantissa}e+{exp}"),
+            _ => text,
+        }
     } else {
         format!("{n}")
     }
@@ -168,7 +204,7 @@ impl Value {
                 .join(","),
             Value::Object(_) | Value::Host(_) => "[object Object]".into(),
             Value::Closure(_) | Value::Native(_) => "function".into(),
-            Value::Regex(r) => format!("/{}/", r.as_str()),
+            Value::Regex(r) => format!("/{}/", r.re.as_str()),
         }
     }
 
@@ -247,6 +283,9 @@ mod tests {
         assert_eq!(number_to_string(3.0), "3");
         assert_eq!(number_to_string(0.25), "0.25");
         assert_eq!(number_to_string(-0.0), "0");
+        assert_eq!(number_to_string(1e21), "1e+21");
+        assert_eq!(number_to_string(1e-7), "1e-7");
+        assert_eq!(number_to_string(123456789.0), "123456789");
         assert_eq!(string_to_number(" 12.5 "), 12.5);
         assert_eq!(string_to_number(""), 0.0);
         assert!(string_to_number("abc").is_nan());
