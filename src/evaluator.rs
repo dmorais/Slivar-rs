@@ -234,6 +234,18 @@ pub fn info_string(rec: &Record, name: &str) -> Option<String> {
     }
 }
 
+/// True when the INFO flag is set. As in hts-nim, an entry written with a
+/// value (`DB=1`) does not count.
+pub fn has_flag(rec: &Record, name: &str) -> bool {
+    let Ok(tag) = std::ffi::CString::new(name) else { return false };
+    unpack(rec);
+    // SAFETY: header and record pointers are valid; the result is checked for null.
+    unsafe {
+        let info = rust_htslib::htslib::bcf_get_info(rec.header().as_ptr(), rec.inner, tag.as_ptr());
+        !info.is_null() && (*info).len == 0
+    }
+}
+
 /// Number of alternate alleles per sample (-1 when unknown); empty when the
 /// record has no GT.
 pub fn record_alts(rec: &Record, buffer: &mut FormatBuffer) -> Vec<i8> {

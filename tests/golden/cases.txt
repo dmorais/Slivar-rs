@@ -182,3 +182,14 @@ ddc_trios_flags|--chrom '*' --info-fields DB,DP --fmt-fields GQ tests/data/duo/t
 ddc_bad_info_field|--chrom 1 --info-fields NOPE --fmt-fields GQ tests/data/ashk-trio.vcf.gz tests/data/ashk-trio.ped
 ddc_string_fmt_field|--chrom 1 --fmt-fields PGT tests/data/ashk-trio.vcf.gz tests/data/ashk-trio.ped
 ddc_no_fmt_fields|--chrom 1 tests/data/ashk-trio.vcf.gz tests/data/ashk-trio.ped
+# from the M5 review
+dd_long_runs|-p tests/data/duo/long-runs.ped tests/data/duo/long-runs.vcf.gz
+dd_long_runs_all|-p tests/data/duo/long-runs.ped -s 1 -S 1 tests/data/duo/long-runs.vcf.gz
+dd_long_runs_exclude|-p tests/data/duo/long-runs.ped -x tests/data/duo/long-runs.bed tests/data/duo/long-runs.vcf.gz
+dd_boundary_het|-p tests/data/duo/boundary.ped -s 1 -S 1 tests/data/duo/boundary-het.vcf
+dd_boundary_homref|-p tests/data/duo/boundary.ped -s 1 -S 1 tests/data/duo/boundary-homref.vcf
+dd_negative_min_size|-p tests/data/duo/boundary.ped -s 1 -S -5 tests/data/duo/boundary-homref.vcf
+ddc_latin1_header|--chrom '*' --fmt-fields GQ tests/data/duo/latin1-header.vcf tests/data/duo/trio.ped
+ddc_float_gq_missing|--chrom '*' --fmt-fields GQ tests/data/duo/float-gq-missing.vcf tests/data/duo/trio.ped
+ddc_flag_with_value|--chrom '*' --info-fields DB --fmt-fields GQ tests/data/duo/flag-with-value.vcf tests/data/duo/trio.ped
+ddc_partial_ad|--chrom '*' --fmt-fields AB,GQ tests/data/duo/partial-ad.vcf tests/data/duo/trio.ped

@@ -20,10 +20,10 @@ pub struct DuoDelArgs {
     #[arg(short = 'g', long)]
     pub gnotate: Option<String>,
     /// minimum number of variants required to define a region (use 1 to output all putative deletions)
-    #[arg(short = 's', long = "min-sites", default_value_t = 3)]
-    pub min_sites: usize,
+    #[arg(short = 's', long = "min-sites", default_value_t = 3, allow_hyphen_values = true)]
+    pub min_sites: i64,
     /// minimum size in base-pairs of a region
-    #[arg(short = 'S', long = "min-size", default_value_t = 50)]
+    #[arg(short = 'S', long = "min-size", default_value_t = 50, allow_hyphen_values = true)]
     pub min_size: i64,
     /// path to BED file of exclude regions e.g. (LCRs or self-chains)
     #[arg(short = 'x', long)]
@@ -72,7 +72,9 @@ fn hq(i: usize, gq: &[i32], ad: &[i32], alts: &[i8], min_dp: i32) -> bool {
     if a.wrapping_add(r) < min_dp {
         return false;
     }
-    let ab = a as f32 / (a as f32 + r as f32).max(1.0);
+    // The ratio is single precision; the thresholds are compared in double
+    // precision, as upstream does (so 7 of 10 reads is still a het).
+    let ab = f64::from(a as f32 / (a as f32 + r as f32).max(1.0));
     match alts[i] {
         0 => ab < 0.01,
         1 => ab > 0.3 && ab < 0.7,
@@ -164,7 +166,7 @@ const GENOME_DISTANCE: i64 = 200_000;
 
 /// Group confident non-transmitted sites into candidate deletions and print
 /// those that pass. `sites` are one duo's informative sites on one chromosome.
-fn cull(out: &mut dyn Write, chrom: &str, duo: &Duo, sites: &[Site], dps: &[Vec<f32>], min_sites: usize, min_size: i64) -> Result<()> {
+fn cull(out: &mut dyn Write, chrom: &str, duo: &Duo, sites: &[Site], dps: &[Vec<f32>], min_sites: i64, min_size: i64) -> Result<()> {
     let seeds: Vec<usize> = (0..sites.len()).filter(|&i| !sites[i].status.low_qual && sites[i].status.no).collect();
     let mut used: HashSet<usize> = HashSet::new();
     for (j, &site) in seeds.iter().enumerate() {
@@ -182,7 +184,7 @@ fn cull(out: &mut dyn Write, chrom: &str, duo: &Duo, sites: &[Site], dps: &[Vec<
             }
         }
         let (first, last) = (group[0], group[group.len() - 1]);
-        if group.len() < min_sites || sites[last].start - sites[first].start < min_size {
+        if (group.len() as i64) < min_sites || sites[last].start - sites[first].start < min_size {
             continue;
         }
         used.extend(group.iter().copied());
@@ -308,7 +310,7 @@ pub fn run(args: &DuoDelArgs) -> Result<()> {
         let mut low_qual = false;
         if let (Some(g), Some(flag)) = (gno.as_mut(), gno_flag.as_deref()) {
             g.annotate(&mut rec)?;
-            low_qual = rec.info(flag.as_bytes()).flag().unwrap_or(false);
+            low_qual = crate::evaluator::has_flag(&rec, flag);
         }
         if let Ok(Some(mq)) = rec.info(b"MQ").float() {
             if mq.first().is_some_and(|&m| m < 10.0) {
@@ -362,6 +364,17 @@ mod tests {
         assert!(!hq(3, &gq, &ad, &alts, 9));
         assert!(!hq(0, &[19, 99, 99, 99], &ad, &alts, 9));
         assert!(!hq(0, &gq, &ad, &alts, 21));
+    }
+
+    #[test]
+    fn balances_exactly_on_a_threshold_are_confident() {
+        // 3 of 10, 7 of 10, 1 of 100 and 49 of 50 ALT reads.
+        let gq = [99, 99, 99, 99];
+        let ad = [7, 3, 3, 7, 99, 1, 1, 49];
+        let alts = [1i8, 1, 0, 2];
+        for i in 0..4 {
+            assert!(hq(i, &gq, &ad, &alts, 9), "sample {i}");
+        }
     }
 
     #[test]

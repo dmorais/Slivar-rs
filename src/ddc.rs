@@ -156,11 +156,16 @@ fn allele_balance(rec: &Record, buffer: &mut FormatBuffer, n_samples: usize) -> 
         Some(v) => v,
         None => {
             let Some(ad) = buffer.integers(rec, "AD") else { return Vec::new() };
-            if n_samples == 0 || !ad.len().is_multiple_of(n_samples) || ad.len() < 2 * n_samples {
+            if n_samples == 0 || ad.is_empty() || !ad.len().is_multiple_of(n_samples) {
                 return Vec::new();
             }
+            // A missing count is no reads: `.` gives 0, and `.,5` gives 1.
+            let reads = |v: Option<&i32>| v.copied().filter(|&x| present(x)).map_or(0, i64::from);
             ad.chunks(ad.len() / n_samples)
-                .map(|s| if present(s[0]) && present(s[1]) { s[1] as f32 / (i64::from(s[0]) + i64::from(s[1])).max(1) as f32 } else { 0.0 })
+                .map(|s| {
+                    let (r, a) = (reads(s.first()), reads(s.get(1)));
+                    a as f32 / (r + a).max(1) as f32
+                })
                 .collect()
         }
     };
@@ -286,9 +291,16 @@ fn split_fields(arg: &str) -> Vec<String> {
     arg.trim().split(',').map(String::from).collect()
 }
 
-/// Nim's `min` for floats: the first argument unless the second is smaller.
-fn nim_min(a: f32, b: f32) -> f32 {
-    if a <= b { a } else { b }
+/// The smaller of two values, ignoring a missing one (NaN), as C's `fmin`
+/// and upstream do.
+fn min_present(a: f32, b: f32) -> f32 {
+    if a.is_nan() {
+        b
+    } else if b.is_nan() || a <= b {
+        a
+    } else {
+        b
+    }
 }
 
 pub fn run(args: &DdcArgs) -> Result<()> {
@@ -387,7 +399,7 @@ pub fn run(args: &DdcArgs) -> Result<()> {
                     continue;
                 }
                 // For GQ the weakest of the three genotypes counts.
-                let value = if name == "GQ" { nim_min(nim_min(fmt[t.kid], fmt[t.dad]), fmt[t.mom]) } else { fmt[t.kid] };
+                let value = if name == "GQ" { min_present(min_present(fmt[t.kid], fmt[t.dad]), fmt[t.mom]) } else { fmt[t.kid] };
                 t.columns.values[ci].push(value);
             }
         }
@@ -398,7 +410,7 @@ pub fn run(args: &DdcArgs) -> Result<()> {
         infos.variant_lengths.push(variant_length(&rec));
         infos.violations.push(any_violation);
         for i in 0..infos.flags.names.len() {
-            let set = rec.info(infos.flags.names[i].as_bytes()).flag().unwrap_or(false);
+            let set = crate::evaluator::has_flag(&rec, &infos.flags.names[i]);
             infos.flags.values[i].push(set);
         }
         for i in 0..infos.floats.names.len() {
@@ -454,6 +466,15 @@ mod tests {
         assert!(violation(&t, &[1, 0, 0], &[0.5, 0.0, 0.1]).is_err());
         assert!(inherited(&t, &[1, 1, 0], &[0.5, 0.5, 0.1]).is_err());
         assert!(inherited(&t, &[1, 1, 0], &[0.5, 0.5, 0.0]).ok().unwrap());
+    }
+
+    #[test]
+    fn trio_minimum_ignores_missing_values() {
+        let nan = f32::NAN;
+        assert_eq!(min_present(min_present(50.0, nan), 60.0), 50.0);
+        assert_eq!(min_present(min_present(50.0, 40.0), nan), 40.0);
+        assert_eq!(min_present(min_present(nan, nan), 60.0), 60.0);
+        assert!(min_present(min_present(nan, nan), nan).is_nan());
     }
 
     #[test]

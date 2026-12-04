@@ -6,7 +6,6 @@ use crate::{groups, impact, ped};
 use anyhow::{anyhow, bail, Context, Result};
 use clap::Args;
 use crate::vcfio::{VcfReader, VcfWriter};
-use rust_htslib::bcf::header::HeaderRecord;
 use std::io::Read as _;
 
 #[derive(Args, Debug)]
@@ -284,16 +283,10 @@ pub fn run(args: &ExprArgs) -> Result<()> {
     let mut descriptions: Vec<(String, String)> = Vec::new();
     let mut existing_info: Vec<String> = Vec::new();
     let mut existing_types: Vec<(String, String)> = Vec::new();
-    for rec in reader.header().header_records() {
-        if let HeaderRecord::Info { values, .. } = rec {
-            if let Some(id) = values.get("ID") {
-                existing_info.push(id.clone());
-                existing_types.push((id.clone(), values.get("Type").cloned().unwrap_or_default()));
-                if let Some(d) = values.get("Description") {
-                    descriptions.push((id.clone(), d.trim_matches('"').to_string()));
-                }
-            }
-        }
+    for (id, ty, description) in reader.info_declarations() {
+        existing_info.push(id.clone());
+        existing_types.push((id.clone(), ty));
+        descriptions.push((id, description));
     }
     for g in &gnotaters {
         g.check_header(&existing_types)?;

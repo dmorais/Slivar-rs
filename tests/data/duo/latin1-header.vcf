@@ -1,0 +1,23 @@
+##fileformat=VCFv4.2
+##contig=<ID=1,length=1000000>
+##contig=<ID=2,length=1000000>
+##contig=<ID=X,length=1000000>
+##FILTER=<ID=LowQ,Description="x">
+##INFO=<ID=MQ,Number=1,Type=Float,Description="café">
+##INFO=<ID=DP,Number=1,Type=Integer,Description="x">
+##INFO=<ID=AF,Number=A,Type=Float,Description="x">
+##INFO=<ID=AC,Number=A,Type=Integer,Description="x">
+##INFO=<ID=DB,Number=0,Type=Flag,Description="x">
+##INFO=<ID=STR,Number=1,Type=String,Description="x">
+##INFO=<ID=SVLEN,Number=.,Type=Integer,Description="x">
+##INFO=<ID=SVTYPE,Number=1,Type=String,Description="x">
+##INFO=<ID=END,Number=1,Type=Integer,Description="x">
+##FORMAT=<ID=GT,Number=1,Type=String,Description="x">
+##FORMAT=<ID=AD,Number=R,Type=Integer,Description="x">
+##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="x">
+##FORMAT=<ID=DP,Number=1,Type=Integer,Description="x">
+##FORMAT=<ID=PL,Number=G,Type=Integer,Description="x">
+##FORMAT=<ID=FF,Number=1,Type=Float,Description="x">
+##FORMAT=<ID=ST,Number=1,Type=String,Description="x">
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	kid	dad	mom
+1	100	.	A	C	50	PASS	.	GT:AD:GQ	0/1:10,10:99	0/0:20,0:98	0/1:9,11:97

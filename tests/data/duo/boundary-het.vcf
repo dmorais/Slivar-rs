@@ -1,0 +1,13 @@
+##fileformat=VCFv4.2
+##contig=<ID=1,length=1000000>
+##contig=<ID=2,length=1000000>
+##FILTER=<ID=LowQ,Description="x">
+##INFO=<ID=MQ,Number=1,Type=Float,Description="x">
+##FORMAT=<ID=GT,Number=1,Type=String,Description="x">
+##FORMAT=<ID=AD,Number=R,Type=Integer,Description="x">
+##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="x">
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	kid	mom
+1	100	.	A	C	50	PASS	.	GT:AD:GQ	1/1:0,30:99	0/0:30,0:99
+1	200	.	A	C	50	PASS	.	GT:AD:GQ	0/1:7,3:99	0/0:30,0:99
+1	300	.	A	C	50	PASS	.	GT:AD:GQ	1/1:0,30:99	0/0:30,0:99
+1	400	.	A	C	50	PASS	.	GT:AD:GQ	1/1:0,30:99	0/0:30,0:99

@@ -24,12 +24,13 @@ Status: milestone M5. All six upstream subcommands work:
 
 Checked against upstream slivar 0.3.4:
 
-- 145 of 145 golden cases match (VCF or table output, summary table, exit
-  code): 93 for `expr`, 21 for `compound-hets`, 11 for `tsv`, 11 for
-  `duo-del`, 9 for `ddc`. Pair ids and record order of `compound-hets` are
+- 155 of 155 golden cases match (VCF or table output, summary table, exit
+  code): 93 for `expr`, 21 for `compound-hets`, 11 for `tsv`, 17 for
+  `duo-del`, 13 for `ddc`. Pair ids and record order of `compound-hets` are
   identical, including on a 2,340-variant trio file.
-- `duo-del` and `ddc` were also compared on 300 and 250 random pedigrees and
-  VCFs; the only differences found are the ones listed below.
+- `duo-del` was also compared on 551 random pedigree and VCF sets written by
+  an independent reviewer (about 4,200 calls, groups of up to 50 sites) and
+  `ddc` on about 1,000; the only differences are the ones listed below.
 - 525 JavaScript probes, each run as an `--info` filter and as a
   `--sample-expr`: 489 behave identically both ways; the other 36 are listed
   with their kind in `tests/golden/js-probes-known-differences.txt`.
@@ -114,8 +115,19 @@ therefore does not load; a native `CSQs` built-in is planned.
 - `ddc` allele balance and GQ-from-PL at sites with several alternate
   alleles: upstream reads AD as two and PL as three values per sample.
   slivar-rs reads the sample's own values. A record without GT is skipped.
-- `ddc` copies one upstream behaviour on purpose: a missing integer FORMAT
-  value appears in the page as -2147483648.
+- `ddc` and a sample without PL, when GQ has to be derived from PL: upstream
+  prints 0 or 1 from arithmetic on the missing-value marker; slivar-rs
+  prints the marker, -2147483648.
+- `ddc` copies these upstream behaviours on purpose: a missing integer
+  FORMAT value appears in the page as -2147483648; when a requested FORMAT
+  field is absent from a record, that trio's column gets no entry for it;
+  for a field with several values per sample (AD, PL) the value taken is not
+  the kid's.
+- `ddc` escapes quotes and backslashes in sample ids; upstream writes them
+  raw.
+- `duo-del` with depths above 65,535 at every sample of a site: upstream
+  prints `-nan`, slivar-rs `NaN`.
+- Exit codes: `--help` and `--version` exit 0 (upstream exits 1).
 - Copied from upstream on purpose, because other tools read these values:
   the `tsv` genotype column and `sample.alts` are the sum of allele indices
   (`1/2` gives 3); the `compound-hets` summary counts each pair twice; a

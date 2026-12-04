@@ -155,7 +155,7 @@ fn info_column(rec: &Record, field: &str, types: &HashMap<String, String>) -> St
             _ => ".".to_string(),
         },
         Some("Flag") => {
-            if rec.info(tag).flag().unwrap_or(false) { field.to_string() } else { String::new() }
+            if crate::evaluator::has_flag(rec, field) { field.to_string() } else { String::new() }
         }
         _ => {
             eprintln!("[slivar] type unknown for field:{field}");

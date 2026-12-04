@@ -30,8 +30,10 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// filter and/or annotate with INFO, trio, sample, group expressions
+    #[command(arg_required_else_help = true)]
     Expr(expr_cmd::ExprArgs),
     /// make a gnotate zip file for a given VCF
+    #[command(arg_required_else_help = true)]
     MakeGnotate(make_gnotate::MakeGnotateArgs),
     /// find compound hets in a (previously filtered and gene-annotated) VCF
     CompoundHets(comphet::CompHetArgs),
@@ -40,6 +42,7 @@ enum Command {
     /// find large denovo deletions in parent-child duos using non-transmission from SNP VCF
     DuoDel(duodel::DuoDelArgs),
     /// data-driven cutoffs using mendelian violations and transmissions
+    #[command(arg_required_else_help = true)]
     Ddc(ddc::DdcArgs),
 }
 
@@ -51,7 +54,10 @@ fn main() {
     // Usage errors exit with 1, as upstream does (clap's own choice is 2).
     let cli = Cli::try_parse().unwrap_or_else(|e| {
         let _ = e.print();
-        std::process::exit(i32::from(e.use_stderr()))
+        // `expr`, `make-gnotate` and `ddc` without arguments print their help
+        // and succeed, as upstream does.
+        let help_for_no_arguments = e.kind() == clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand;
+        std::process::exit(i32::from(e.use_stderr() && !help_for_no_arguments))
     });
     let worker = std::thread::Builder::new()
         .stack_size(EVAL_STACK_BYTES)
@@ -69,6 +75,11 @@ fn main() {
         Err(_) => std::process::exit(101),
     };
     if let Err(err) = result {
+        // A reader that stops early (`| head`) is not a failure.
+        let closed_pipe = err.chain().any(|c| c.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::BrokenPipe));
+        if closed_pipe {
+            std::process::exit(0);
+        }
         eprintln!("[slivar-rs] ERROR {err:#}");
         std::process::exit(1);
     }

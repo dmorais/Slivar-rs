@@ -1,0 +1,13 @@
+        var variant_infos = {float_tbl: {},
+bool_tbl: {},
+variant_lengths: [0],
+filters: ["PASS"],
+violations: [false]
+};
+        var trios = [{sample_id: "kid",
+tbl: {GQ:[97]
+},
+violations: [false],
+variant_idxs: [0]
+}];
+    </script>

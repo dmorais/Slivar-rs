@@ -146,3 +146,13 @@ ddc_trios_flags
 ddc_bad_info_field
 ddc_string_fmt_field
 ddc_no_fmt_fields
+dd_long_runs
+dd_long_runs_all
+dd_long_runs_exclude
+dd_boundary_het
+dd_boundary_homref
+dd_negative_min_size
+ddc_latin1_header
+ddc_float_gq_missing
+ddc_flag_with_value
+ddc_partial_ad

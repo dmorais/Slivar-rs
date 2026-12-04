@@ -353,6 +353,40 @@ fn duo_del_skips_records_without_genotypes() {
     assert!(table.contains("2\t151501\t419343\t3\t15\tk1b\tm1\t0.863\t1.339\t0\t7\t0\t2\n"), "{table}");
 }
 
+fn ddc_page(name: &str, fields: &[&str], vcf: &str, ped: &str) -> String {
+    let mut args: Vec<String> = vec!["--chrom".into(), "*".into()];
+    args.extend(fields.iter().map(|s| s.to_string()));
+    args.extend([vcf.to_string(), ped.to_string()]);
+    let run = run_case(name, &args);
+    assert_eq!(run.exit, 0, "{}", run.stderr);
+    run.vcf.unwrap()
+}
+
+/// With more than four trios the first four in VCF order are used, every
+/// run (upstream draws four at random).
+#[test]
+fn ddc_uses_the_first_four_trios() {
+    let page = || ddc_page("ddc_many", &["--fmt-fields", "GQ"], "tests/data/duo/many-trios.vcf", "tests/data/duo/many-trios.ped");
+    let first = page();
+    assert_eq!(first.matches("sample_id: ").count(), 4);
+    assert_eq!(first, page());
+}
+
+/// Without a trio the page still holds valid JavaScript (`[]`, upstream `]`).
+#[test]
+fn ddc_without_trios_writes_an_empty_list() {
+    let page = ddc_page("ddc_none", &["--fmt-fields", "GQ"], "tests/data/duo/trios5.vcf", "tests/data/duo/no-trio.ped");
+    assert!(page.contains("var trios = [];"), "{page}");
+}
+
+/// A sample without PL: GQ derived from PL is the missing-integer marker,
+/// where upstream prints 1 from arithmetic on that marker.
+#[test]
+fn ddc_gq_from_missing_pl_is_marked_missing() {
+    let page = ddc_page("ddc_pl", &["--fmt-fields", "GQ"], "tests/data/duo/missing-pl.vcf", "tests/data/duo/trio.ped");
+    assert!(page.contains("GQ:[30,-2147483648]"), "{page}");
+}
+
 /// The harness itself must notice a wrong answer: a deliberately altered
 /// expression has to produce a difference from the recorded upstream output.
 #[test]

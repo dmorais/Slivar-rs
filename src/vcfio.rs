@@ -11,6 +11,7 @@ use anyhow::{bail, Context, Result};
 use rust_htslib::bcf::header::HeaderView;
 use rust_htslib::bcf::Record;
 use rust_htslib::htslib;
+use std::collections::HashMap;
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_int, c_void};
 use std::ptr;
@@ -87,34 +88,44 @@ impl VcfReader {
         }
     }
 
+    /// The key/value pairs of every header line of one kind (BCF_HL_INFO,
+    /// BCF_HL_FMT). Bytes that are not UTF-8 are replaced, never fatal.
+    fn declarations(&self, kind: u32) -> Vec<HashMap<String, String>> {
+        let mut out = Vec::new();
+        // SAFETY: `hrec` holds `nhrec` valid records, each with `nkeys`
+        // key and value C strings (a value may be null).
+        unsafe {
+            let h = &*self.hdr();
+            for i in 0..h.nhrec.max(0) as usize {
+                let rec = &**h.hrec.add(i);
+                if rec.type_ != kind as c_int {
+                    continue;
+                }
+                let mut pairs = HashMap::new();
+                for k in 0..rec.nkeys.max(0) as usize {
+                    let (key, val) = (*rec.keys.add(k), *rec.vals.add(k));
+                    if key.is_null() || val.is_null() {
+                        continue;
+                    }
+                    pairs.insert(CStr::from_ptr(key).to_string_lossy().into_owned(), CStr::from_ptr(val).to_string_lossy().into_owned());
+                }
+                out.push(pairs);
+            }
+        }
+        out
+    }
+
     /// INFO fields declared in the header as (id, Type, Description).
     pub fn info_declarations(&self) -> Vec<(String, String, String)> {
-        use rust_htslib::bcf::header::HeaderRecord;
-        self.header
-            .header_records()
+        self.declarations(htslib::BCF_HL_INFO)
             .into_iter()
-            .filter_map(|rec| match rec {
-                HeaderRecord::Info { values, .. } => Some((
-                    values.get("ID")?.clone(),
-                    values.get("Type").cloned().unwrap_or_default(),
-                    values.get("Description").map(|d| d.trim_matches('"').to_string()).unwrap_or_default(),
-                )),
-                _ => None,
-            })
+            .filter_map(|v| Some((v.get("ID")?.clone(), v.get("Type").cloned().unwrap_or_default(), v.get("Description").map(|d| d.trim_matches('"').to_string()).unwrap_or_default())))
             .collect()
     }
 
     /// FORMAT fields declared in the header as (id, Type).
     pub fn format_declarations(&self) -> Vec<(String, String)> {
-        use rust_htslib::bcf::header::HeaderRecord;
-        self.header
-            .header_records()
-            .into_iter()
-            .filter_map(|rec| match rec {
-                HeaderRecord::Format { values, .. } => Some((values.get("ID")?.clone(), values.get("Type").cloned().unwrap_or_default())),
-                _ => None,
-            })
-            .collect()
+        self.declarations(htslib::BCF_HL_FMT).into_iter().filter_map(|v| Some((v.get("ID")?.clone(), v.get("Type").cloned().unwrap_or_default()))).collect()
     }
 
     /// Decode only these samples from now on; an empty list drops them all.
