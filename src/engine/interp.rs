@@ -1304,7 +1304,7 @@ mod tests {
     #[test]
     fn unsupported_syntax_is_rejected_at_load_time() {
         let (mut e, _) = engine();
-        for src in ["new Proxy({}, {})", "class A {}", "try { x } catch (e) {}", "a?.b", "this.x", "let a = 1", "const b = 2", "JSON.stringify(1)"] {
+        for src in ["new Proxy({}, {})", "class A {}", "try { x } catch (e) {}", "a?.b", "this.x", "let a = 1", "const b = 2", "JSON.stringify(1)", "({get a() { return 1 }}).a", "({set a(v) {}})"] {
             let r = e.compile_js(src);
             assert!(r.is_err(), "{src} should be rejected");
             assert!(r.unwrap_err().contains("unsupported"), "{src}");

@@ -1,6 +1,6 @@
 //! `make-gnotate`: build a gnotate archive from one or more VCFs.
 
-use crate::gnotate::{cmp_pfra, decode, encode, sanitize_chrom, Pfra, MAX_COMBINED_LEN};
+use crate::gnotate::{cmp_pfra, decode, encode, parse_value, sanitize_chrom, Pfra, MAX_COMBINED_LEN, MAX_POSITION};
 use crate::vcfio::VcfReader;
 use anyhow::{anyhow, bail, Context, Result};
 use clap::Args;
@@ -75,7 +75,7 @@ fn parse_fields(args: &[String]) -> Result<Vec<Field>> {
                 source: t[0].to_string(),
                 name: t.get(1).copied().unwrap_or(t[0]).to_string(),
                 combine,
-                default: default.parse().with_context(|| format!("bad default value '{default}' in field '{arg}'"))?,
+                default: parse_value(default).with_context(|| format!("bad default value '{default}' in field '{arg}'"))?,
                 kind: Kind::Unknown,
             })
         })
@@ -132,6 +132,16 @@ fn add_variant(rec: &Record, fields: &mut [Field], data: &mut ChromData) -> Resu
     let alternate = String::from_utf8_lossy(alt).into_owned();
     drop(alleles);
     let filtered = rec.filters().any(|id| rec.header().id_to_name(id) != b"PASS");
+    // The archive format stores 28 bits of position. Upstream wraps larger
+    // positions onto small ones (and aborts for long alleles), which later
+    // annotates unrelated sites; refuse instead.
+    if rec.pos() > i64::from(MAX_POSITION) {
+        bail!(
+            "position {} is beyond the gnotate format's limit of {}: this chromosome is too long to be stored",
+            rec.pos() + 1,
+            u64::from(MAX_POSITION) + 1
+        );
+    }
     let position = rec.pos() as u32;
     let key = encode(position, &reference, &alternate, filtered);
     let mut values = Vec::with_capacity(fields.len());

@@ -1,0 +1,6 @@
+##fileformat=VCFv4.2
+##INFO=<ID=AF,Number=1,Type=Float,Description="af">
+##contig=<ID=1>
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO
+1	100	.	A	G	.	PASS	AF=0.1
+1	268435457	.	A	G	.	PASS	AF=0.2

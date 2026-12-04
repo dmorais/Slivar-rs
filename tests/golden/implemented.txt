@@ -84,3 +84,18 @@ gn_not_a_zip
 ex_bed
 ex_bed_gz_info
 ex_bed_region_gnotate
+rv3_format_strings
+rv3_flag_true
+rv3_flag_negated
+rv3_flag_typeof
+rv3_sv_stop
+rv3_sv_stop_exact
+rv3_sv_exclude
+rv3_region_star
+rv3_region_minus3
+rv3_empty_info
+rv3_gnotate_type_clash
+rv3_no_report_all family-order
+rv3_report_all family-order
+rv3_non_strict
+rv3_strict_same_expr

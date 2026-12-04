@@ -134,6 +134,26 @@ fn id_name(rec: &Record, id: i32) -> Option<&str> {
     }
 }
 
+/// True when the header declares this INFO id as a Flag. A flag added to a
+/// record in memory is stored differently from one parsed from a file, so the
+/// stored type cannot be trusted for flags; the header can.
+fn info_is_flag(rec: &Record, id: i32) -> bool {
+    // SAFETY: as in `id_name`; `val` is checked for null before use.
+    unsafe {
+        let hdr = &*rec.header().as_ptr();
+        if id < 0 || id >= hdr.n[htslib::BCF_DT_ID as usize] {
+            return false;
+        }
+        let pair = &*hdr.id[htslib::BCF_DT_ID as usize].add(id as usize);
+        if pair.val.is_null() {
+            return false;
+        }
+        // htslib packs the declared Type into bits 4..8 of the INFO word.
+        let word = (*pair.val).info[htslib::BCF_HL_INFO as usize];
+        (word & 0xf) != 0xf && ((word >> 4) & 0xf) == u64::from(htslib::BCF_HT_FLAG)
+    }
+}
+
 /// True when the header declares exactly one value for this INFO id.
 fn info_number_is_one(rec: &Record, id: i32) -> bool {
     // SAFETY: as in `id_name`; `val` is checked for null before use.
@@ -178,6 +198,7 @@ fn raw_fmt_fields(rec: &Record) -> Vec<FmtField> {
 struct RawInfo {
     ty: u32,
     scalar: bool,
+    flag: bool,
     text: Option<String>,
 }
 
@@ -199,7 +220,7 @@ fn raw_info_field(rec: &Record, wanted: &str) -> Option<RawInfo> {
                 let end = bytes.iter().position(|&c| c == 0).unwrap_or(len);
                 String::from_utf8_lossy(&bytes[..end]).into_owned()
             });
-            return Some(RawInfo { ty, scalar: info_number_is_one(rec, f.key), text });
+            return Some(RawInfo { ty, scalar: info_number_is_one(rec, f.key), flag: info_is_flag(rec, f.key), text });
         }
     }
     None
@@ -335,7 +356,9 @@ impl VariantHost<'_> {
         };
         let tag = name.as_bytes();
         let decode_error = |e: rust_htslib::errors::Error| JsError::new(format!("couldn't get field:{name}: {e}"));
-        Ok(Some(if let Some(text) = raw.text {
+        Ok(Some(if raw.flag {
+            Value::Bool(true)
+        } else if let Some(text) = raw.text {
             Value::str(&text)
         } else if raw.ty == htslib::BCF_BT_FLOAT {
             match self.rec.info(tag).float().map_err(decode_error)? {

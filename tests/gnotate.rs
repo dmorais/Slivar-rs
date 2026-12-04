@@ -113,6 +113,11 @@ fn second_vcf_is_merged_by_chromosome() {
     );
 }
 
+#[test]
+fn nan_defaults_keep_upstream_bit_pattern() {
+    assert_matches_upstream("nan", &["-f", "NH:gno_nh:max:nan", "-f", "AF:gno_af:min:nan", "tests/data/gnotate/src.vcf"], "upstream-nan.zip");
+}
+
 /// With `sum`, upstream adds the first long allele of each chromosome to
 /// itself (its value is doubled). slivar-rs does not; everything else in the
 /// archive is identical.
@@ -147,11 +152,13 @@ fn user_message_is_kept() {
 #[test]
 fn failures_leave_no_archive_behind() {
     // `culprit` is a String field: only Integer and Float can be stored.
-    let cases: [(&str, Vec<&str>, &str); 4] = [
+    let cases: [(&str, Vec<&str>, &str); 5] = [
         ("string-field", vec!["-f", "culprit", "tests/data/ashk-trio.vcf.gz"], "only Integer and Float"),
         ("unknown-field", vec!["-f", "NOPE", "tests/data/ashk-trio.vcf.gz"], "not found in vcf"),
         ("multiallelic", vec!["-f", "DP", "tests/data/gnotate/query.vcf"], "decomposed and normalized"),
         ("no-vcf", vec!["-f", "DP"], "vcf(s) required"),
+        // A key holds 28 bits of position; upstream would wrap this onto position 1.
+        ("position-limit", vec!["-f", "AF", "tests/data/gnotate/beyond-28-bits.vcf"], "beyond the gnotate format's limit"),
     ];
     for (name, args, expected) in cases {
         let built = make(name, &args);

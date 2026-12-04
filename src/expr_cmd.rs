@@ -86,6 +86,9 @@ impl ExcludeRegions {
             }
             let start: i64 = cols[1].parse().with_context(|| format!("bad start in exclude BED line: {line}"))?;
             let end: i64 = cols[2].parse().with_context(|| format!("bad end in exclude BED line: {line}"))?;
+            if start > end {
+                bail!("exclude BED line has start after end: {line}");
+            }
             let entry = out.by_chrom.entry(strip_chr(cols[0]).to_string()).or_default();
             entry.0.push(start);
             entry.1.push(end);
@@ -225,13 +228,15 @@ pub fn run(args: &ExprArgs) -> Result<()> {
         Some(path) => Some(ExcludeRegions::parse(&read_maybe_gzipped(path)?)?),
         None => None,
     };
-    if args.ped.is_none() && args.alias.is_none() && args.info.is_none() && args.gnotate.is_empty() {
+    let no_info = args.info.as_deref().is_none_or(str::is_empty);
+    if args.ped.is_none() && args.alias.is_none() && no_info && args.gnotate.is_empty() {
         bail!("must specify either --ped or --alias");
     }
     let quiet = env_set("SLIVAR_QUIET");
 
+    // "*" and "-3" mean every record, as in hts-nim.
     let regions = match args.region.as_deref() {
-        Some(r) if !r.is_empty() && r != "nil" => Some(regions_from_arg(r)?),
+        Some(r) if !r.is_empty() && r != "nil" && r != "*" && r != "-3" => Some(regions_from_arg(r)?),
         _ => None,
     };
     let mut reader = VcfReader::open(&args.vcf)?;
@@ -278,15 +283,20 @@ pub fn run(args: &ExprArgs) -> Result<()> {
 
     let mut descriptions: Vec<(String, String)> = Vec::new();
     let mut existing_info: Vec<String> = Vec::new();
+    let mut existing_types: Vec<(String, String)> = Vec::new();
     for rec in reader.header().header_records() {
         if let HeaderRecord::Info { values, .. } = rec {
             if let Some(id) = values.get("ID") {
                 existing_info.push(id.clone());
+                existing_types.push((id.clone(), values.get("Type").cloned().unwrap_or_default()));
                 if let Some(d) = values.get("Description") {
                     descriptions.push((id.clone(), d.trim_matches('"').to_string()));
                 }
             }
         }
+    }
+    for g in &gnotaters {
+        g.check_header(&existing_types)?;
     }
     let gene_fields = evaluator::detect_gene_fields(&|f| descriptions.iter().find(|(id, _)| id == f).map(|(_, d)| d.clone()))?;
     if !gene_fields.is_empty() {
@@ -455,6 +465,10 @@ mod tests {
         assert!(!ex.overlaps("3", 100, 101));
         assert!(ex.overlaps("chr2", 5, 6));
         assert!(ExcludeRegions::parse("1\tx\t5\n").is_err());
+        assert!(ExcludeRegions::parse("1\t1000\t100\n").is_err(), "start after end is rejected");
+        // Blank lines are skipped; regions after them still count.
+        let ex = ExcludeRegions::parse("1\t10\t20\n\n1\t30\t40\n").unwrap();
+        assert!(ex.overlaps("1", 35, 36));
     }
 
     #[test]

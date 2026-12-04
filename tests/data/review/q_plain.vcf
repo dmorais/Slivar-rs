@@ -1,0 +1,13 @@
+##fileformat=VCFv4.2
+##contig=<ID=1>
+##contig=<ID=2>
+##contig=<ID=3>
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO
+1	10	.	A	C	.	PASS	.
+1	20	.	A	C	.	PASS	.
+1	30	.	A	ACGTACGTACGTACGT	.	PASS	.
+1	40	.	A	G	.	PASS	.
+1	41	.	A	G	.	PASS	.
+1	50	.	A	G	.	PASS	.
+2	10	.	G	T	.	PASS	.
+3	10	.	G	T	.	PASS	.

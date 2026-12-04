@@ -225,6 +225,9 @@ impl Lowerer<'_, '_> {
             let js::BindingPattern::BindingIdentifier(id) = &decl.id else {
                 return self.unsupported("destructuring declaration", decl.span);
             };
+            if matches!(id.name.as_str(), "undefined" | "NaN" | "Infinity") {
+                return self.unsupported("declaring a variable named undefined, NaN or Infinity", decl.span);
+            }
             let var = self.resolve(id.name.as_str());
             let init = decl.init.as_ref().map(|e| self.expr(e)).transpose()?;
             out.push(Stmt::Declare(var, init));
@@ -429,8 +432,8 @@ impl Lowerer<'_, '_> {
                     let js::ObjectPropertyKind::ObjectProperty(p) = p else {
                         return self.unsupported("object spread", o.span);
                     };
-                    if p.computed || p.method {
-                        return self.unsupported("computed key or method in object literal", p.span);
+                    if p.computed || p.method || p.kind != js::PropertyKind::Init {
+                        return self.unsupported("computed key, method, getter or setter in object literal", p.span);
                     }
                     let key: Rc<str> = match &p.key {
                         js::PropertyKey::StaticIdentifier(id) => Rc::from(id.name.as_str()),

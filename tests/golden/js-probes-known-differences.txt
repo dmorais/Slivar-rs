@@ -1,37 +1,43 @@
 # Probes from js-probes.txt where slivar-rs intentionally differs from upstream.
-# loud:     slivar-rs stops with an error naming the unsupported feature; upstream evaluates it.
-# superset: slivar-rs accepts newer syntax that upstream's engine rejects.
-# The test fails if a probe behaves differently from its entry here, or
+# loud:      slivar-rs stops with an error naming the unsupported feature; upstream evaluates it.
+# superset:  slivar-rs accepts syntax that upstream's engine refuses to compile.
+# extension: slivar-rs evaluates a method upstream's engine lacks; upstream raises a
+#            run-time error instead (tolerated by --info, no match in sample expressions).
+# The tests fail if a probe behaves differently from its entry here, or
 # if any probe not listed here differs from upstream.
-loud	debug(typeof Math.max); true
-superset	(() => true)()
-superset	((a, b) => a + b == 3)(1, 2)
-loud	(function(a){ return arguments.length == 3 })(1,2,3)
-loud	const k = 1; k = 2; true
-superset	var s = 0; for (var v of [1,2,3]) { s += v } s == 6
-loud	var s = ''; for (var k in {a:1,b:2}) { s += k } s == 'ab'
-loud	var s = ''; for (var k in [7,8]) { s += k } s == '01'
-loud	INFO.AF.toFixed(2) == '0.50'
-loud	'a1b22'.match(/\d+/).index == 1
+extension	[1,2,3].find(function(x){return x>1}) == 2
+extension	[1,2,3].findIndex(function(x){return x>1}) == 1
+extension	[1,2,3].includes(2)
 loud	'5'.padStart(3, '0') == '005'
+loud	'a1b22'.match(/\d+/).index == 1
 loud	'x'.localeCompare('y') < 0
-loud	[,1].length == 2
-loud	Object.keys(INFO).length > 0
-loud	JSON.stringify({a:1}) == '{"a":1}'
-loud	JSON.stringify([1,'a']) == '[1,"a"]'
+loud	(function(){ return this === undefined })()
+loud	(function(a){ return arguments.length == 3 })(1,2,3)
+loud	Date.now() > 0
+loud	INFO.AF.toFixed(2) == '0.50'
+loud	INFO.DP = 5; INFO.DP == 5
+loud	INFO.hasOwnProperty('DP')
+loud	INFO.x = 5; INFO.x == 5
 loud	JSON.parse('[1,2]').length == 2
+loud	JSON.stringify([1,'a']) == '[1,"a"]'
+loud	JSON.stringify({a:1}) == '{"a":1}'
 loud	Math.max.apply(null, [1,2,3]) == 3
 loud	Math.random() < 1
-loud	Date.now() > 0
-loud	new Date().getTime() > 0
-loud	INFO.x = 5; INFO.x == 5
-loud	INFO.DP = 5; INFO.DP == 5
-loud	variant.foo = 1; true
-loud	INFO.hasOwnProperty('DP')
-superset	010 == 8
-superset	`a${1+1}b` == 'a2b'
-loud	label: for(;;){ break label } true
+loud	Object.keys(INFO).length > 0
+loud	[,1].length == 2
+loud	const k = 1; k = 2; true
+loud	debug(typeof Math.max); true
 loud	eval('1+1') == 2
+loud	label: for(;;){ break label } true
+loud	new Date().getTime() > 0
 loud	this === undefined
 loud	typeof this
-loud	(function(){ return this === undefined })()
+loud	var s = ''; for (var k in [7,8]) { s += k } s == '01'
+loud	var s = ''; for (var k in {a:1,b:2}) { s += k } s == 'ab'
+loud	var undefined = 5; true
+loud	variant.foo = 1; true
+superset	(() => true)()
+superset	((a, b) => a + b == 3)(1, 2)
+superset	010 == 8
+superset	`a${1+1}b` == 'a2b'
+superset	var s = 0; for (var v of [1,2,3]) { s += v } s == 6

@@ -22,6 +22,20 @@ use std::io::Read;
 
 pub const MAX_COMBINED_LEN: usize = 13;
 
+/// Largest 0-based position a key can hold (28 bits).
+pub const MAX_POSITION: u32 = 0x0fff_ffff;
+
+/// Parse a value as upstream's reader does. `nan` becomes the NaN with the
+/// sign bit set, which is what upstream's parser yields on x86-64 and what
+/// then prints as `-nan` in an annotated VCF.
+pub fn parse_value(text: &str) -> Option<f32> {
+    let t = text.trim();
+    if t.eq_ignore_ascii_case("nan") {
+        return Some(f32::from_bits(0xffc0_0000));
+    }
+    t.parse().ok()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Pfra {
     pub position: u32,
@@ -153,13 +167,16 @@ fn cmp_long(a: &Long, position: u32, reference: &str, alternate: &str) -> Orderi
 
 fn parse_long(line: &str) -> Result<Long> {
     let cols: Vec<&str> = line.splitn(5, '\t').collect();
-    if cols.len() < 4 {
+    // Upstream aborts on a line without values; a record matching it would
+    // otherwise be left without any annotation.
+    if cols.len() < 5 {
         bail!("bad line:{line}");
     }
-    let values = match cols.get(4) {
-        Some(v) => v.trim_end().split('|').map(|x| x.parse::<f32>().with_context(|| format!("bad value '{x}' in line:{line}"))).collect::<Result<Vec<f32>>>()?,
-        None => Vec::new(),
-    };
+    let values = cols[4]
+        .trim_end()
+        .split('|')
+        .map(|x| parse_value(x).with_context(|| format!("bad value '{x}' in line:{line}")))
+        .collect::<Result<Vec<f32>>>()?;
     Ok(Long {
         position: cols[0].parse().with_context(|| format!("bad position in line:{line}"))?,
         reference: cols[1].to_string(),
@@ -226,6 +243,22 @@ impl Gnotater {
 
     fn read_text(&mut self, name: &str) -> Result<String> {
         String::from_utf8(self.read_bytes(name)?).with_context(|| format!("{name} in {} is not text", self.path))
+    }
+
+    /// Refuse to annotate when the VCF already declares one of this
+    /// archive's fields with another type: the values would be written under
+    /// a header that contradicts them. `existing` maps INFO id to its Type.
+    pub fn check_header(&self, existing: &[(String, String)]) -> Result<()> {
+        for name in &self.names {
+            for (id, wanted) in [(name.clone(), "Float"), (format!("{name}_filter"), "Flag")] {
+                if let Some((_, ty)) = existing.iter().find(|(e, _)| *e == id) {
+                    if ty != wanted {
+                        bail!("couldn't get field:{id}: the VCF declares INFO/{id} as {ty}, but {} provides it as {wanted}", self.path);
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     /// INFO header lines for the fields this archive adds.
@@ -412,7 +445,11 @@ mod tests {
         assert_eq!(longs.len(), 2);
         assert_eq!(longs[0].values, vec![0.5, 20.0]);
         assert!(longs[1].filter && longs[1].values[1].is_nan());
+        // `nan` carries the sign bit, as upstream's parser produces.
+        assert_eq!(longs[1].values[1].to_bits(), 0xffc0_0000);
         assert!(parse_longs("1\tA\n").is_err());
+        assert!(parse_longs("299\tG\tCCCCCCCCCCCCCCCC\tfalse\n").is_err(), "a line without values is an error");
+        assert!(parse_longs("299\tG\tCCCCCCCCCCCCCCCC\tfalse\tabc\n").is_err());
         assert!(parse_longs("").unwrap().is_empty());
     }
 }

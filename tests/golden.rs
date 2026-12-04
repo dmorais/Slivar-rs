@@ -21,12 +21,29 @@ fn read_gz(path: &Path) -> String {
     s
 }
 
+thread_local! {
+    /// Environment variables for the case being run (name -> [(VAR, value)]).
+    static CASE_ENV: std::cell::RefCell<HashMap<String, Vec<(String, String)>>> = std::cell::RefCell::new(HashMap::new());
+}
+
+/// Cases as (name, arguments). A case written `name@VAR=value,VAR2=value`
+/// runs with those environment variables set.
 fn cases() -> Vec<(String, Vec<String>)> {
     let text = fs::read_to_string(repo().join("tests/golden/cases.txt")).unwrap();
     text.lines()
         .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
         .map(|l| {
-            let (name, args) = l.split_once('|').expect("case line needs name|args");
+            let (spec, args) = l.split_once('|').expect("case line needs name|args");
+            let (name, envs) = spec.split_once('@').unwrap_or((spec, ""));
+            let envs: Vec<(String, String)> = envs
+                .split(',')
+                .filter(|e| !e.is_empty())
+                .map(|e| {
+                    let (k, v) = e.split_once('=').expect("VAR=value");
+                    (k.to_string(), v.to_string())
+                })
+                .collect();
+            CASE_ENV.with(|m| m.borrow_mut().insert(name.to_string(), envs));
             (name.to_string(), shlex::split(args).expect("bad quoting in case"))
         })
         .collect()
@@ -72,8 +89,8 @@ fn sort_family_lists(vcf: &str, labels: &[String]) -> String {
             }
             cols.join("\t")
         })
-        .collect::<Vec<_>>()
-        .join("\n")
+        .map(|l| l + "\n")
+        .collect()
 }
 
 fn family_labels(args: &[String]) -> Vec<String> {
@@ -102,6 +119,7 @@ fn run_case(name: &str, args: &[String]) -> Run {
         .arg("-o")
         .arg(&out_vcf)
         .env("SLIVAR_SUMMARY_FILE", &summary)
+        .envs(CASE_ENV.with(|m| m.borrow().get(name).cloned().unwrap_or_default()))
         .output()
         .unwrap();
     let run = Run {
@@ -161,7 +179,9 @@ fn first_difference(what: &str, expected: &str, actual: &str) -> Result<(), Stri
     loop {
         line += 1;
         match (e.next(), a.next()) {
-            (None, None) => return Ok(()),
+            // `lines()` hides a missing final newline or a stray carriage return.
+            (None, None) if expected == actual => return Ok(()),
+            (None, None) => return Err(format!("{what} differs only in line endings or the final newline")),
             (x, y) if x == y => continue,
             (x, y) => {
                 let clip = |v: Option<&str>| v.map(|t| t.chars().take(600).collect::<String>());
@@ -221,15 +241,53 @@ fn harness_detects_a_changed_expression() {
     assert!(compare_case("sample_expressions", &altered, false).is_err());
 }
 
-/// 525 JavaScript expressions, each used as an --info filter on a small VCF.
-/// `js-probes.expected` records what upstream slivar does with each one.
-/// slivar-rs must do the same, except for the probes listed, with a reason,
-/// in `js-probes-known-differences.txt`.
-#[test]
-fn javascript_probes_match_upstream() {
+/// One probe run: did it exit 0, and what did it select.
+fn run_probe(expr: &str, sample_mode: bool, tmp: &Path) -> (bool, String) {
+    let out = tmp.join("o.vcf");
+    let summary = tmp.join("s.txt");
+    let _ = fs::remove_file(&out);
+    let _ = fs::remove_file(&summary);
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_slivar-rs"));
+    cmd.current_dir(repo()).args(["expr", "-v", "tests/data/review/base.vcf"]).env("SLIVAR_QUIET", "1");
+    if sample_mode {
+        cmd.args(["--ped", "tests/data/review/base.ped", "--sample-expr", &format!("p:{expr}")]).env("SLIVAR_SUMMARY_FILE", &summary);
+    } else {
+        cmd.args(["--info", expr]);
+    }
+    let ok = cmd.arg("-o").arg(&out).output().unwrap().status.success();
+    if !ok {
+        return (false, String::new());
+    }
+    let result = if sample_mode {
+        fs::read_to_string(&summary).unwrap_or_default().lines().skip(1).map(|l| l.replace('\t', "=") + " ").collect()
+    } else {
+        fs::read_to_string(&out)
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .map(|l| {
+                let mut c = l.split('\t');
+                format!("{}:{} ", c.next().unwrap(), c.next().unwrap())
+            })
+            .collect()
+    };
+    (true, result)
+}
+
+/// 525 JavaScript expressions, checked two ways against what upstream slivar
+/// does (recorded by scripts/make-js-probes.sh):
+///
+/// - as an `--info` filter, comparing the records written;
+/// - as a `--sample-expr`, comparing per-sample counts. An expression that
+///   throws passes the variant in `--info` but matches nothing here, so this
+///   mode tells "true" apart from "raised an error".
+///
+/// Accepted differences are listed, with their kind, in
+/// `js-probes-known-differences.txt`; anything else must be identical.
+fn check_probes(sample_mode: bool) {
     let dir = repo().join("tests/golden");
     let probes = fs::read_to_string(dir.join("js-probes.txt")).unwrap();
-    let expected = fs::read_to_string(dir.join("js-probes.expected")).unwrap();
+    let expected = fs::read_to_string(dir.join(if sample_mode { "js-probes.sample.expected" } else { "js-probes.expected" })).unwrap();
     let known: HashMap<String, String> = fs::read_to_string(dir.join("js-probes-known-differences.txt"))
         .unwrap()
         .lines()
@@ -241,36 +299,15 @@ fn javascript_probes_match_upstream() {
         .collect();
     assert_eq!(probes.lines().count(), expected.lines().count());
 
-    let tmp = std::env::temp_dir().join(format!("slivar-rs-probes-{}", std::process::id()));
+    let tmp = std::env::temp_dir().join(format!("slivar-rs-probes-{}-{sample_mode}", std::process::id()));
     fs::create_dir_all(&tmp).unwrap();
-    let out = tmp.join("o.vcf");
     let mut failures = Vec::new();
     let mut seen_known = 0;
     for (expr, want) in probes.lines().zip(expected.lines()) {
-        let (want_code, want_pos) = want.split_once('\t').unwrap();
+        let (want_code, want_result) = want.split_once('\t').unwrap();
         let upstream_ok = want_code == "0";
-        let _ = fs::remove_file(&out);
-        let status = Command::new(env!("CARGO_BIN_EXE_slivar-rs"))
-            .current_dir(repo())
-            .args(["expr", "-v", "tests/data/review/base.vcf", "--info", expr, "-o"])
-            .arg(&out)
-            .env("SLIVAR_QUIET", "1")
-            .output()
-            .unwrap();
-        let ok = status.status.success();
-        let pos: String = if ok {
-            fs::read_to_string(&out)
-                .unwrap_or_default()
-                .lines()
-                .filter(|l| !l.starts_with('#'))
-                .map(|l| {
-                    let mut c = l.split('\t');
-                    format!("{}:{} ", c.next().unwrap(), c.next().unwrap())
-                })
-                .collect()
-        } else {
-            String::new()
-        };
+        let (ok, result) = run_probe(expr, sample_mode, &tmp);
+        let same = ok == upstream_ok && (!ok || result == want_result);
         match known.get(expr).map(String::as_str) {
             Some("loud") => {
                 seen_known += 1;
@@ -284,10 +321,18 @@ fn javascript_probes_match_upstream() {
                     failures.push(format!("listed as superset but that no longer holds: {expr}"));
                 }
             }
+            Some("extension") => {
+                seen_known += 1;
+                // Upstream throws at run time; an --info filter tolerates that, so only
+                // the per-sample results may differ.
+                if !ok || (!sample_mode && !same) {
+                    failures.push(format!("listed as extension but that no longer holds: {expr}"));
+                }
+            }
             Some(other) => panic!("unknown kind {other} for {expr}"),
             None => {
-                if ok != upstream_ok || (ok && pos != want_pos) {
-                    failures.push(format!("{expr}\n   upstream: exit {want_code} [{want_pos}]\n   slivar-rs: {} [{pos}]", if ok { "exit 0" } else { "error" }));
+                if !same {
+                    failures.push(format!("{expr}\n   upstream: exit {want_code} [{want_result}]\n   slivar-rs: {} [{result}]", if ok { "exit 0" } else { "error" }));
                 }
             }
         }
@@ -295,4 +340,40 @@ fn javascript_probes_match_upstream() {
     let _ = fs::remove_dir_all(&tmp);
     assert_eq!(seen_known, known.len(), "a known difference names a probe that is not in js-probes.txt");
     assert!(failures.is_empty(), "{} probes differ from upstream:\n{}", failures.len(), failures.join("\n"));
+}
+
+#[test]
+fn javascript_probes_match_upstream_as_info_filters() {
+    check_probes(false);
+}
+
+#[test]
+fn javascript_probes_match_upstream_as_sample_expressions() {
+    check_probes(true);
+}
+
+/// A bgzipped VCF cut short must be an error when read through its index.
+/// Upstream stops quietly and exits 0 with part of the variants; slivar-rs
+/// deliberately does not copy that.
+#[test]
+fn truncated_input_with_region_is_an_error() {
+    let tmp = std::env::temp_dir().join(format!("slivar-rs-truncated-{}", std::process::id()));
+    fs::create_dir_all(&tmp).unwrap();
+    let full = fs::read(repo().join("tests/data/ashk-trio.vcf.gz")).unwrap();
+    let cut = tmp.join("cut.vcf.gz");
+    fs::write(&cut, &full[..300_000]).unwrap();
+    fs::copy(repo().join("tests/data/ashk-trio.vcf.gz.csi"), tmp.join("cut.vcf.gz.csi")).unwrap();
+    let out = tmp.join("o.vcf");
+    let output = Command::new(env!("CARGO_BIN_EXE_slivar-rs"))
+        .current_dir(repo())
+        .args(["expr", "--ped", "tests/data/ashk-trio.ped", "--trio", "x:kid.het", "--region", "1", "-v"])
+        .arg(&cut)
+        .arg("-o")
+        .arg(&out)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let _ = fs::remove_dir_all(&tmp);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("truncated or corrupt"), "{stderr}");
 }

@@ -14,11 +14,12 @@ Status: milestone M3. Two subcommands work:
 
 Checked against upstream slivar 0.3.4:
 
-- 78 of 78 golden cases match (VCF output, summary table, exit code).
-- 493 of 525 JavaScript probes behave identically; the other 32 are listed
-  with a reason in `tests/golden/js-probes-known-differences.txt`.
+- 93 of 93 golden cases match (VCF output, summary table, exit code).
+- 525 JavaScript probes, each run as an `--info` filter and as a
+  `--sample-expr`: 489 behave identically both ways; the other 36 are listed
+  with their kind in `tests/golden/js-probes-known-differences.txt`.
 - Archives written by `make-gnotate` have the same entries, byte for byte, as
-  upstream's for five source data sets (see `tests/gnotate.rs`), apart from
+  upstream's for six source data sets (see `tests/gnotate.rs`), apart from
   the two text entries that hold a version and a date. Upstream reads them
   and produces identical annotations.
 
@@ -39,10 +40,12 @@ ternary, object and array literals, template literals, regular expression
 literals, the common array, string, number and `Math` methods, `parseFloat`,
 `parseInt`, `isNaN`, `isFinite`, `Array.isArray`, `Object.keys`.
 
-Anything else stops the run with an error that names the feature. This is
-deliberate: an unsupported feature never turns into "no variant matched".
+Anything else the engine recognises as unsupported stops the run with an
+error that names the feature, instead of turning into "no variant matched".
+Two independent reviews probed this with several hundred expressions; a
+feature neither they nor the tests thought of could still slip through.
 Rejected when the expression is loaded: `let`/`const`, `new` (except `Error`),
-`this`, classes, `try`/`catch`, `switch`, `for...in`, labels, spread,
+`this`, classes, getters and setters, `try`/`catch`, `switch`, `for...in`, labels, spread,
 destructuring, default parameters, optional chaining, `??`, generators, async,
 and the globals `JSON`, `Date`, `eval`, `arguments`. Rejected when first
 evaluated: methods the engine lacks (for example `padStart`, `flatMap`,
@@ -74,6 +77,28 @@ therefore does not load; a native `CSQs` built-in is planned.
 - `make-gnotate -m`: upstream discards the message and stores only the date.
   slivar-rs stores both. It also leaves no temporary files next to the
   archive, and writes no archive at all when the run fails.
+- `make-gnotate` and positions above 268,435,456: the archive format holds 28
+  bits of position. Upstream wraps larger positions onto small ones, which
+  later annotates unrelated sites. slivar-rs stops with an error.
+- `make-gnotate` stops with an error where upstream writes duplicate zip
+  entries: two fields with the same destination name, two contigs that
+  normalise to the same name (`chrM` and `MT`), or a chromosome that appears
+  twice in an unsorted first VCF.
+- `expr -g` stops with an error when the VCF already declares one of the
+  archive's fields with another type. Upstream also fails, later.
+- Truncated or corrupt input read with `--region`: upstream stops at the
+  damage and exits 0 with part of the variants. slivar-rs exits with an error.
+- `--exclude`: upstream stops reading the BED at the first blank line;
+  slivar-rs reads all of it. A line whose start is after its end is an error.
+- With a sample id listed under two families, the family id reported for a
+  `--family-expr` match can differ, because upstream's family order comes
+  from a hash table.
+- htslib version. slivar-rs builds htslib 1.19.1; the upstream binary uses
+  1.22.1. The one behaviour change found so far that affects results, record
+  length from `SVLEN` (it drives `variant.stop` and `--exclude`), is
+  reimplemented and tested. A record with a duplicated FORMAT key (`GT:GT`)
+  is written differently, and other differences may exist. Region queries
+  still use the bundled version's notion of where a structural variant ends.
 
 ## Build and test
 

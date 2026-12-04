@@ -100,3 +100,26 @@ gn_not_a_zip|-g tests/data/gnotate/src.vcf -v tests/data/gnotate/query.vcf
 ex_bed|-v tests/data/ashk-trio.vcf.gz --ped tests/data/ashk-trio.ped --exclude tests/data/exclude.bed --trio "h:kid.het"
 ex_bed_gz_info|-v tests/data/ashk-trio.vcf.gz --exclude tests/data/exclude.bed.gz --info "variant.FILTER == 'PASS'"
 ex_bed_region_gnotate|-v tests/data/ashk-trio.vcf.gz --ped tests/data/ashk-trio.ped -x tests/data/exclude.bed --region 1:1-2000000 -g tests/data/gnotate/upstream-ashk.zip --sample-expr "het:sample.het"
+# ---- cases from the second independent review (M3 and earlier fixes) ----
+# string FORMAT fields read next to integer ones (was a heap overflow)
+rv3_format_strings@SLIVAR_FORMAT_STRINGS=1|-v tests/data/review/fs.vcf --ped tests/data/review/fs.ped --trio "a:kid.FT == 'PASS' && kid.PL[2] > 10 && kid.AD[1] > 2" --sample-expr "s:sample.FT == 'PASS' && sample.AD[0] >= 0"
+# a _filter flag set by -g must read as true
+rv3_flag_true|-g tests/data/gnotate/upstream-filtered.zip -v tests/data/review/q_plain.vcf --info "INFO.gno_af_filter"
+rv3_flag_negated|-g tests/data/gnotate/upstream-filtered.zip -v tests/data/review/q_plain.vcf --info "!INFO.gno_af_filter && INFO.gno_af > 0"
+rv3_flag_typeof|-g tests/data/gnotate/upstream-filtered.zip -v tests/data/review/q_plain.vcf --info "typeof INFO.gno_af_filter == 'boolean'"
+# record length of symbolic alleles with SVLEN (htslib 1.22 semantics)
+rv3_sv_stop|-v tests/data/review/sv45.vcf --info "variant.stop - variant.start > 20"
+rv3_sv_stop_exact|-v tests/data/review/sv45.vcf --info "variant.stop - variant.start == 51"
+rv3_sv_exclude|-v tests/data/review/exclude-query.vcf -x tests/data/review/exclude-sv.bed --info "true"
+# --region '*' and '-3' mean every record
+rv3_region_star|-v tests/data/ashk-trio.vcf.gz --ped tests/data/ashk-trio.ped --trio "dn:kid.het && mom.hom_ref && dad.hom_ref" --region '*'
+rv3_region_minus3|-v tests/data/ashk-trio.vcf.gz --ped tests/data/ashk-trio.ped --pass-only --trio "dn:kid.het && mom.hom_ref && dad.hom_ref" --region=-3
+# an empty --info with nothing else is a usage error
+rv3_empty_info|-v tests/data/review/q_plain.vcf --info ""
+# the VCF already declares the archive's field with another type
+rv3_gnotate_type_clash|-g tests/data/gnotate/upstream-filtered.zip -v tests/data/review/q_int.vcf
+# environment variables
+rv3_no_report_all@SLIVAR_NO_REPORT_ALL=1|--pass-only -v tests/data/ashk-trio.vcf.gz --ped tests/data/two-families.ped --family-expr "allhet:fam.every(function(s) { return s.het && s.GQ >= 99 })"
+rv3_report_all|--pass-only -v tests/data/ashk-trio.vcf.gz --ped tests/data/two-families.ped --family-expr "allhet:fam.every(function(s) { return s.het && s.GQ >= 99 })"
+rv3_non_strict@SLIVAR_NO_ATTRIBUTE_CHECKING=1|-v tests/data/ashk-trio.vcf.gz --ped tests/data/ashk-trio.ped --pass-only --trio "m:kid.NOPE === undefined && kid.het && INFO.NOT_THERE === undefined && !(kid.MISSING > 3)"
+rv3_strict_same_expr|-v tests/data/review/base2.vcf --ped tests/data/review/base.ped --trio "m:kid.NOPE === undefined && kid.het"

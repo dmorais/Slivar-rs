@@ -1,0 +1,65 @@
+##fileformat=VCFv4.2
+##INFO=<ID=END,Number=1,Type=Integer,Description="e">
+##INFO=<ID=SVLEN,Number=1,Type=Integer,Description="e">
+##FORMAT=<ID=GT,Number=1,Type=String,Description="g">
+##contig=<ID=chr1>
+##contig=<ID=2>
+##contig=<ID=chrM>
+##contig=<ID=chr>
+##contig=<ID=chrchr3>
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	s1
+chr1	95	.	A	G	.	.	.	GT	0/1
+chr1	96	.	A	G	.	.	.	GT	0/1
+chr1	97	.	A	G	.	.	.	GT	0/1
+chr1	98	.	A	G	.	.	.	GT	0/1
+chr1	99	.	A	G	.	.	.	GT	0/1
+chr1	100	.	A	G	.	.	.	GT	0/1
+chr1	101	.	A	G	.	.	.	GT	0/1
+chr1	102	.	A	G	.	.	.	GT	0/1
+chr1	103	.	A	G	.	.	.	GT	0/1
+chr1	104	.	A	G	.	.	.	GT	0/1
+chr1	105	.	A	G	.	.	.	GT	0/1
+chr1	106	.	A	G	.	.	.	GT	0/1
+chr1	107	.	A	G	.	.	.	GT	0/1
+chr1	108	.	A	G	.	.	.	GT	0/1
+chr1	109	.	A	G	.	.	.	GT	0/1
+chr1	110	.	A	G	.	.	.	GT	0/1
+chr1	111	.	A	G	.	.	.	GT	0/1
+chr1	120	.	ACGTA	A	.	.	.	GT	0/1
+chr1	121	.	A	ACGTT	.	.	.	GT	0/1
+chr1	122	.	ACG	TTT	.	.	.	GT	0/1
+chr1	123	.	A	.	.	.	.	GT	0/1
+chr1	124	.	A	<DEL>	.	.	END=200	GT	0/1
+chr1	125	.	A	<DEL>	.	.	SVLEN=-50	GT	0/1
+chr1	126	.	A	<INS>	.	.	END=126	GT	0/1
+chr1	127	.	ACGTACGTAC	A	.	.	.	GT	0/1
+chr1	196	.	ACGTA	A	.	.	.	GT	0/1
+chr1	197	.	ACGTA	A	.	.	.	GT	0/1
+chr1	198	.	A	C	.	.	.	GT	0/1
+chr1	199	.	A	C	.	.	.	GT	0/1
+chr1	200	.	A	C	.	.	.	GT	0/1
+chr1	201	.	A	C	.	.	.	GT	0/1
+chr1	202	.	A	C	.	.	.	GT	0/1
+chr1	296	.	ACGTA	A	.	.	.	GT	0/1
+chr1	300	.	A	C	.	.	.	GT	0/1
+chr1	301	.	A	C	.	.	.	GT	0/1
+chr1	302	.	A	C	.	.	.	GT	0/1
+chr1	400	.	A	C	.	.	.	GT	0/1
+chr1	401	.	A	C	.	.	.	GT	0/1
+chr1	450	.	A	C	.	.	.	GT	0/1
+chr1	499	.	A	C	.	.	.	GT	0/1
+chr1	500	.	A	C	.	.	.	GT	0/1
+chr1	501	.	A	C	.	.	.	GT	0/1
+chr1	600	.	A	C	.	.	.	GT	0/1
+chr1	700	.	A	C	.	.	.	GT	0/1
+chr1	1000	.	A	C	.	.	.	GT	0/1
+chr1	1001	.	A	C	.	.	.	GT	0/1
+chr1	5000	.	A	C	.	.	.	GT	0/1
+2	1	.	A	C	.	.	.	GT	0/1
+2	2	.	A	C	.	.	.	GT	0/1
+2	100	.	A	C	.	.	.	GT	0/1
+2	101	.	A	C	.	.	.	GT	0/1
+chrM	10	.	A	C	.	.	.	GT	0/1
+chr	10	.	A	C	.	.	.	GT	0/1
+chrchr3	10	.	A	C	.	.	.	GT	0/1
+chr1	100	.	A	C	.	.	.	GT	0/1

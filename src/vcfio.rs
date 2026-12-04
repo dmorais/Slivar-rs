@@ -163,6 +163,14 @@ impl VcfReader {
 
     /// Read the next record. Ok(false) at the end of the file or region.
     pub fn read(&mut self, rec: &mut Record) -> Result<bool> {
+        if !self.read_raw(rec)? {
+            return Ok(false);
+        }
+        update_rlen(rec);
+        Ok(true)
+    }
+
+    fn read_raw(&mut self, rec: &mut Record) -> Result<bool> {
         // SAFETY: `fp`, the header and `rec.inner` are valid; the iterator and
         // index pointers are non-null whenever they are dereferenced.
         unsafe {
@@ -176,18 +184,28 @@ impl VcfReader {
             if self.itr.is_null() {
                 return Ok(false);
             }
+            // htslib returns -1 at the end of the region and a smaller value
+            // on a read error. Upstream treats both as the end, which turns a
+            // truncated or corrupt file into a short result; here it is an error.
             if self.is_vcf {
                 let bgzf = htslib::hts_get_bgzfp(self.fp);
                 let n = htslib::hts_itr_next(bgzf, self.itr, &mut self.line as *mut _ as *mut c_void, self.tbx as *mut c_void);
-                if n <= 0 {
+                if n < -1 {
+                    bail!("error reading {} (truncated or corrupt file?)", self.path);
+                }
+                if n < 0 {
                     return Ok(false);
                 }
-                if htslib::vcf_parse(&mut self.line, self.hdr(), rec.inner) > 0 {
+                if htslib::vcf_parse(&mut self.line, self.hdr(), rec.inner) != 0 {
                     bail!("error parsing a variant from {}", self.path);
                 }
             } else {
                 let bgzf = (*self.fp).fp.bgzf;
-                if htslib::hts_itr_next(bgzf, self.itr, rec.inner as *mut c_void, ptr::null_mut()) < 0 {
+                let n = htslib::hts_itr_next(bgzf, self.itr, rec.inner as *mut c_void, ptr::null_mut());
+                if n < -1 {
+                    bail!("error reading {} (truncated or corrupt file?)", self.path);
+                }
+                if n < 0 {
                     return Ok(false);
                 }
                 htslib::bcf_unpack(rec.inner, 3);
@@ -197,6 +215,67 @@ impl VcfReader {
             }
             Ok(true)
         }
+    }
+}
+
+/// Reference length of a record as htslib 1.22 computes it. The bundled
+/// htslib (1.19) uses only REF and INFO/END; the upstream slivar binary is
+/// built with 1.22, which also takes the largest |SVLEN| of the non-insertion
+/// alleles and, for gVCF records, FORMAT/LEN. `variant.stop` and `--exclude`
+/// depend on this length.
+fn reference_length(pos: i64, alleles: &[&[u8]], end: Option<i64>, svlen: Option<&[i32]>, gvcf_len: Option<i64>) -> i64 {
+    let len_ref = alleles.first().map(|a| a.len() as i64).unwrap_or(0);
+    let end = end.unwrap_or(0);
+    let mut len = 0i64;
+    if let Some(values) = svlen {
+        for (i, &v) in values.iter().enumerate().take(alleles.len().saturating_sub(1)) {
+            if alleles[i + 1] == b"<INS>" {
+                continue;
+            }
+            // A missing value counts as zero.
+            let v = if v == i32::MIN { 0 } else { i64::from(v).abs() };
+            len = len.max(v);
+        }
+    }
+    if len == 0 && end != 0 {
+        len = if end > pos { end - pos - 1 } else { 0 };
+    }
+    let end_svlen = pos + len + 1;
+    let mut fmt_len = gvcf_len.unwrap_or(0);
+    if fmt_len == 0 && end != 0 {
+        fmt_len = if end > pos { end - pos } else { 0 };
+    }
+    let end_fmtlen = pos + fmt_len;
+    (end.max(end_svlen).max(end_fmtlen) - pos).max(len_ref)
+}
+
+fn update_rlen(rec: &mut Record) {
+    let defined = |tag: &CStr| -> bool {
+        // SAFETY: the record's header is valid for the duration of the call.
+        unsafe { htslib::bcf_hdr_id2int(rec.header().as_ptr(), htslib::BCF_DT_ID as c_int, tag.as_ptr()) >= 0 }
+    };
+    let has_svlen = defined(c"SVLEN");
+    let has_len = defined(c"LEN");
+    if !has_svlen && !has_len {
+        return; // htslib 1.19 already agrees with 1.22 for such files
+    }
+    let rlen = {
+        let alleles = rec.alleles();
+        let end = rec.info(b"END").integer().ok().flatten().and_then(|v| v.first().copied()).filter(|&e| e != i32::MIN).map(i64::from);
+        let svlen: Option<Vec<i32>> = if has_svlen { rec.info(b"SVLEN").integer().ok().flatten().map(|v| v.to_vec()) } else { None };
+        let gvcf = alleles.iter().skip(1).any(|a| *a == b"<*>" || *a == b"<NON_REF>");
+        let gvcf_len = if has_len && gvcf {
+            rec.format(b"LEN").integer().ok().map(|per_sample| {
+                per_sample.iter().flat_map(|s| s.iter()).filter(|&&v| v != i32::MIN && v != i32::MIN + 1).map(|&v| i64::from(v)).max().unwrap_or(0).max(0)
+            })
+        } else {
+            None
+        };
+        reference_length(rec.pos(), &alleles, end, svlen.as_deref(), gvcf_len)
+    };
+    // SAFETY: `rec.inner` is a valid record owned by `rec`.
+    unsafe {
+        (*rec.inner).rlen = rlen;
     }
 }
 
@@ -302,28 +381,30 @@ impl Drop for VcfWriter {
     }
 }
 
-/// A reusable htslib-allocated buffer for FORMAT values.
-pub struct FormatBuffer {
+/// One htslib-allocated buffer. htslib grows it with realloc and tracks its
+/// capacity in elements of the requested type, so a buffer must only ever be
+/// used with one type.
+struct RawBuffer {
     ptr: *mut c_void,
     capacity: c_int,
 }
 
-impl Default for FormatBuffer {
+impl Default for RawBuffer {
     fn default() -> Self {
-        FormatBuffer { ptr: ptr::null_mut(), capacity: 0 }
+        RawBuffer { ptr: ptr::null_mut(), capacity: 0 }
     }
 }
 
-impl Drop for FormatBuffer {
+impl Drop for RawBuffer {
     fn drop(&mut self) {
-        // SAFETY: the buffer was allocated by htslib with malloc/realloc.
+        // SAFETY: the buffer was allocated by htslib with malloc/realloc, or is null.
         unsafe { libc::free(self.ptr) }
     }
 }
 
-impl FormatBuffer {
+impl RawBuffer {
     /// Number of values htslib wrote, or None when the tag is absent or has
-    /// another type. The buffer then holds that many values of `ty`.
+    /// another type.
     fn fill(&mut self, rec: &Record, tag: &str, ty: u32) -> Option<usize> {
         let c_tag = CString::new(tag).ok()?;
         // SAFETY: the record and its header are valid; htslib grows the buffer
@@ -332,38 +413,86 @@ impl FormatBuffer {
         (n >= 0).then_some(n as usize)
     }
 
+    /// The first `n` values as a slice of `T`; empty when there is nothing.
+    ///
+    /// SAFETY: the caller guarantees htslib wrote `n` values of type `T`.
+    unsafe fn values<T>(&self, n: usize) -> &[T] {
+        if n == 0 || self.ptr.is_null() {
+            return &[];
+        }
+        std::slice::from_raw_parts(self.ptr as *const T, n)
+    }
+}
+
+/// Reusable buffers for FORMAT values, one per value type.
+#[derive(Default)]
+pub struct FormatBuffer {
+    ints: RawBuffer,
+    floats: RawBuffer,
+    chars: RawBuffer,
+}
+
+impl FormatBuffer {
     /// All samples' integer values, padded to a fixed count per sample.
     /// Missing values and padding keep htslib's sentinel values.
     pub fn integers(&mut self, rec: &Record, tag: &str) -> Option<Vec<i32>> {
-        let n = self.fill(rec, tag, htslib::BCF_HT_INT)?;
-        // SAFETY: htslib wrote `n` i32 values at `ptr`.
-        Some(unsafe { std::slice::from_raw_parts(self.ptr as *const i32, n) }.to_vec())
+        let n = self.ints.fill(rec, tag, htslib::BCF_HT_INT)?;
+        // SAFETY: htslib wrote `n` i32 values into this integer-only buffer.
+        Some(unsafe { self.ints.values::<i32>(n) }.to_vec())
     }
 
     pub fn floats(&mut self, rec: &Record, tag: &str) -> Option<Vec<f32>> {
-        let n = self.fill(rec, tag, htslib::BCF_HT_REAL)?;
-        // SAFETY: htslib wrote `n` f32 values at `ptr`.
-        Some(unsafe { std::slice::from_raw_parts(self.ptr as *const f32, n) }.to_vec())
+        let n = self.floats.fill(rec, tag, htslib::BCF_HT_REAL)?;
+        // SAFETY: htslib wrote `n` f32 values into this float-only buffer.
+        Some(unsafe { self.floats.values::<f32>(n) }.to_vec())
     }
 
     /// One string per sample.
     pub fn strings(&mut self, rec: &Record, tag: &str, n_samples: usize) -> Option<Vec<String>> {
-        let n = self.fill(rec, tag, htslib::BCF_HT_STR)?;
+        let n = self.chars.fill(rec, tag, htslib::BCF_HT_STR)?;
         if n_samples == 0 {
             return Some(Vec::new());
         }
-        let width = n / n_samples;
-        // SAFETY: htslib wrote `n` bytes: `width` per sample, NUL padded.
-        let bytes = unsafe { std::slice::from_raw_parts(self.ptr as *const u8, n) };
-        Some(
-            bytes
-                .chunks(width.max(1))
-                .take(n_samples)
-                .map(|chunk| {
-                    let end = chunk.iter().position(|&c| c == 0).unwrap_or(chunk.len());
-                    String::from_utf8_lossy(&chunk[..end]).into_owned()
-                })
-                .collect(),
-        )
+        let width = (n / n_samples).max(1);
+        // SAFETY: htslib wrote `n` bytes into this byte-only buffer.
+        let bytes = unsafe { self.chars.values::<u8>(n) };
+        let mut out: Vec<String> = bytes
+            .chunks(width)
+            .take(n_samples)
+            .map(|chunk| {
+                let end = chunk.iter().position(|&c| c == 0).unwrap_or(chunk.len());
+                String::from_utf8_lossy(&chunk[..end]).into_owned()
+            })
+            .collect();
+        out.resize(n_samples, String::new());
+        Some(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reference_length;
+
+    #[test]
+    fn reference_length_follows_htslib_1_22() {
+        let snv: [&[u8]; 2] = [b"A", b"G"];
+        let del: [&[u8]; 2] = [b"A", b"<DEL>"];
+        let ins: [&[u8]; 2] = [b"A", b"<INS>"];
+        let gvcf: [&[u8]; 2] = [b"A", b"<*>"];
+        assert_eq!(reference_length(99, &snv, None, None, None), 1);
+        assert_eq!(reference_length(99, &[b"ACGT", b"A"], None, None, None), 4);
+        // END alone: 1-based inclusive end 150 from 0-based start 99.
+        assert_eq!(reference_length(99, &del, Some(150), None, None), 51);
+        // SVLEN alone, either sign: the deleted bases follow the anchor base.
+        assert_eq!(reference_length(124, &del, None, Some(&[50]), None), 51);
+        assert_eq!(reference_length(124, &del, None, Some(&[-50]), None), 51);
+        // The larger of END and SVLEN wins.
+        assert_eq!(reference_length(424, &del, Some(430), Some(&[50]), None), 51);
+        assert_eq!(reference_length(424, &del, Some(600), Some(&[50]), None), 176);
+        // An insertion has no length on the reference; a missing SVLEN is zero.
+        assert_eq!(reference_length(99, &ins, None, Some(&[300]), None), 1);
+        assert_eq!(reference_length(99, &del, None, Some(&[i32::MIN]), None), 1);
+        // gVCF block length from FORMAT/LEN.
+        assert_eq!(reference_length(99, &gvcf, None, None, Some(1000)), 1000);
     }
 }

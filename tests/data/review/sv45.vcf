@@ -1,0 +1,12 @@
+##fileformat=VCFv4.5
+##INFO=<ID=SVLEN,Number=A,Type=Integer,Description="e">
+##INFO=<ID=END,Number=1,Type=Integer,Description="e">
+##contig=<ID=chr1>
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO
+chr1	125	.	A	<DEL>	.	.	SVLEN=50
+chr1	225	.	A	<DUP>	.	.	SVLEN=50
+chr1	325	.	A	<INS>	.	.	SVLEN=50
+chr1	425	.	A	<DEL>	.	.	SVLEN=50;END=430
+chr1	525	.	A	<DEL>	.	.	SVLEN=-50;END=530
+chr1	625	.	A	<CNV>	.	.	SVLEN=50
+chr1	725	.	A	<INV>	.	.	SVLEN=50

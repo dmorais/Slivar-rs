@@ -1,0 +1,24 @@
+must specify either --ped or --alias
+slivar expr
+
+Usage:
+  slivar expr [options] 
+
+Options:
+  -v, --vcf=VCF              path to VCF/BCF
+  --region=REGION            optional region to limit evaluation. e.g. chr1 or 1:222-333 (or a BED file of regions)
+  -x, --exclude=EXCLUDE      BED file of exclude regions (will never output excluded variants regardless of pass-only flag)
+  -j, --js=JS                path to javascript functions to expose to user
+  -p, --ped=PED              pedigree file with family relations, sex, and affected status
+  -a, --alias=ALIAS          path to file of group aliases
+  -o, --out-vcf=OUT_VCF      path to output VCF/BCF (default: /dev/stdout)
+  --pass-only                only output variants that pass at least one of the filters
+  --skip-non-variable        don't evaluate expression unless at least 1 sample is variable at the variant this can improve speed
+  --trio=TRIO                expression(s) applied to each trio where 'mom', 'dad', 'kid' labels are available; trios inferred from ped file.
+  --family-expr=FAMILY_EXPR  expression(s) applied to each family where 'fam' is available with a list of samples in each family from ped file.
+  --group-expr=GROUP_EXPR    expression(s) applied to the groups defined in the alias option [see: https://github.com/brentp/slivar/wiki/groups-in-slivar].
+  --sample-expr=SAMPLE_EXPR  expression(s) applied to each sample in the VCF.
+  --info=INFO                expression using only attributes from  the INFO field or variant. If this does not pass trio/group/sample expressions are not applied.
+  -g, --gnotate=GNOTATE      path(s) to compressed gnotate file(s)
+  -h, --help                 Show this help
+

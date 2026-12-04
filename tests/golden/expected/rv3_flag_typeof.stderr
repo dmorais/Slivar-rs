@@ -1,0 +1,28 @@
+[slivar] 0 samples matched in VCF and PED to be evaluated
+[slivar] message for tests/data/gnotate/upstream-filtered.zip:
+   > created on:2026-12-04
+[slivar tsv] warning! didn't find ANN in header in tests/data/review/q_plain.vcf trying other fields
+[slivar tsv] warning! didn't find ANN in header in tests/data/review/q_plain.vcf trying other fields
+[slivar tsv] warning! didn't find CSQ in header in tests/data/review/q_plain.vcf trying other fields
+[slivar tsv] warning! didn't find CSQ in header in tests/data/review/q_plain.vcf trying other fields
+[slivar tsv] warning! didn't find BCSQ in header in tests/data/review/q_plain.vcf trying other fields
+[slivar tsv] warning! didn't find BCSQ in header in tests/data/review/q_plain.vcf trying other fields
+[slivar] error evaluating info expression (this can happen if a field is missing):
+error from duktape: unknown attribute:gno_af_filter for expression:typeof INFO.gno_af_filter == 'boolean'
+
+[slivar] error evaluating info expression (this can happen if a field is missing):
+error from duktape: unknown attribute:gno_af_filter for expression:typeof INFO.gno_af_filter == 'boolean'
+
+[slivar] error evaluating info expression (this can happen if a field is missing):
+error from duktape: unknown attribute:gno_af_filter for expression:typeof INFO.gno_af_filter == 'boolean'
+
+[slivar] error evaluating info expression (this can happen if a field is missing):
+error from duktape: unknown attribute:gno_af_filter for expression:typeof INFO.gno_af_filter == 'boolean'
+
+[slivar] error evaluating info expression (this can happen if a field is missing):
+error from duktape: unknown attribute:gno_af_filter for expression:typeof INFO.gno_af_filter == 'boolean'
+
+[slivar] error evaluating info expression (this can happen if a field is missing):
+error from duktape: unknown attribute:gno_af_filter for expression:typeof INFO.gno_af_filter == 'boolean'
+
+[slivar] Finished. evaluated 8 total variants and wrote 8 variants that passed your slivar expressions.
