@@ -1,0 +1,4 @@
+# Golden cases slivar-rs must reproduce exactly. Add a case name here when its
+# feature lands; every case in cases.txt that is not listed here must still be
+# rejected with a "not implemented" error instead of producing output.
+bug

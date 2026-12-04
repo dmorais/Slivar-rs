@@ -1,0 +1,24 @@
+[package]
+name = "slivar-rs"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Rust port of slivar: filter and annotate VCF/BCF variants with expressions"
+publish = false
+
+[[bin]]
+name = "slivar-rs"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+rust-htslib = { version = "1", default-features = false }
+
+[dev-dependencies]
+shlex = "1"
+flate2 = "1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

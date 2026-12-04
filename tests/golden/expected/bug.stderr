@@ -1,0 +1,9 @@
+[slivar] 3 samples matched in VCF and PED to be evaluated
+[slivar tsv] warning! didn't find ANN in header in tests/data/bug.vcf trying other fields
+[slivar tsv] warning! didn't find ANN in header in tests/data/bug.vcf trying other fields
+[slivar tsv] warning! didn't find CSQ in header in tests/data/bug.vcf trying other fields
+[slivar tsv] warning! didn't find CSQ in header in tests/data/bug.vcf trying other fields
+[slivar tsv] warning! didn't find BCSQ in header in tests/data/bug.vcf trying other fields
+[slivar tsv] warning! didn't find BCSQ in header in tests/data/bug.vcf trying other fields
+[slivar] warning! found multiallelic site at 1:2049437. slivar will do sane things with this, but it's better to decompose
+[slivar] Finished. evaluated 2 total variants and wrote 2 variants that passed your slivar expressions.

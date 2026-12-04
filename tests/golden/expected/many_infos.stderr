@@ -1,0 +1,8 @@
+[slivar] 0 samples matched in VCF and PED to be evaluated
+[slivar tsv] warning! didn't find ANN in header in tests/data/h1000.vcf.gz trying other fields
+[slivar tsv] warning! didn't find ANN in header in tests/data/h1000.vcf.gz trying other fields
+[slivar tsv] warning! didn't find CSQ in header in tests/data/h1000.vcf.gz trying other fields
+[slivar tsv] warning! didn't find CSQ in header in tests/data/h1000.vcf.gz trying other fields
+[slivar tsv] warning! didn't find BCSQ in header in tests/data/h1000.vcf.gz trying other fields
+[slivar tsv] warning! didn't find BCSQ in header in tests/data/h1000.vcf.gz trying other fields
+[slivar] Finished. evaluated 2 total variants and wrote 1 variants that passed your slivar expressions.

@@ -1,0 +1,25 @@
+# name|arguments (paths relative to repo root). Output VCF path is appended by the harness.
+ragged_groups|--alias tests/data/ragged.group -v tests/data/ashk-trio.vcf.gz --group-expr "missing_dad:dad.DP > 100" --group-expr "ok_mom:mom.DP > 100"
+error_repeated_name|-v tests/data/ashk-trio.vcf.gz --sample-expr "high_depth:sample.DP > 800" --trio "high_depth:kid.DP > 800" --ped tests/data/ashk-trio.ped
+many_infos|--info "('AF_popmax' in INFO) && INFO.AF_popmax>=0.9" --pass-only -v tests/data/h1000.vcf.gz
+sample_expressions|-v tests/data/ashk-trio.vcf.gz --pass-only --sample-expr "high_depth:sample.DP > 800" --ped tests/data/ashk-trio.ped
+denovo|-v tests/data/ashk-trio.vcf.gz --js js/slivar-functions.js --pass-only --trio "denovo:kid.het && mom.hom_ref && dad.hom_ref && (mom.AD[1] + dad.AD[1]) < 2 && kid.GQ > 10 && mom.GQ > 10 && dad.GQ > 10 && kid.DP > 10 && mom.DP > 10 && dad.DP > 10" --ped tests/data/ashk-trio.ped
+denovo_with_filter|--js js/slivar-functions.js -v tests/data/ashk-trio.vcf.gz --pass-only --trio "denovo:variant.FILTER == 'PASS' && kid.alts == 1 && mom.alts == 0 && dad.alts == 0 && (mom.AD[1] + dad.AD[1]) < 2 && kid.GQ > 10 && mom.GQ > 10 && dad.GQ > 10 && kid.DP > 10 && mom.DP > 10 && dad.DP > 10" --ped tests/data/ashk-trio.ped
+denovo_with_info_filter|--pass-only -v tests/data/ashk-trio.vcf.gz --info "variant.FILTER == 'PASS'" --trio "denovo:kid.alts == 1 && mom.alts == 0 && dad.alts == 0 && (mom.AD[1] + dad.AD[1]) < 2 && kid.GQ > 10 && mom.GQ > 10 && dad.GQ > 10 && kid.DP > 10 && mom.DP > 10 && dad.DP > 10" --ped tests/data/ashk-trio.ped
+denovo_with_info_filter_include_all|-v tests/data/ashk-trio.vcf.gz --info "variant.FILTER == 'PASS'" --trio "denovo:kid.alts == 1 && mom.alts == 0 && dad.alts == 0 && (mom.AD[1] + dad.AD[1]) < 2 && kid.GQ > 10 && mom.GQ > 10 && dad.GQ > 10 && kid.DP > 10 && mom.DP > 10 && dad.DP > 10" --ped tests/data/ashk-trio.ped
+aliased_info|-v tests/data/ashk-trio.vcf.gz --info "variant.FILTER == 'PASS' && variant.INFO.DP > 10" --pass-only --trio "denovo:kid.alts == 1 && mom.alts == 0 && dad.alts == 0" --ped tests/data/ashk-trio.ped
+simple_groups|--pass-only -v tests/data/ashk-trio.vcf.gz -a tests/data/trio.group --group-expr "denovo:variant.FILTER == 'PASS' && kid.alts == 1 && mom.alts == 0 && dad.alts == 0 && (  mom.AD[1] + dad.AD[1]) < 2 && kid.GQ > 10 && mom.GQ > 10 && dad.GQ > 10 && kid.DP > 10 && mom.DP > 10 && dad.DP > 10"
+call_rate_none|--info "variant.call_rate < 0" -v tests/data/ashk-trio.vcf.gz
+call_rate_all|--info "variant.call_rate > -1" -v tests/data/ashk-trio.vcf.gz
+js_load|--js tests/data/test-functions.js --info "call_rate(variant)" -v tests/data/ashk-trio.vcf.gz
+bug|--vcf tests/data/bug.vcf --ped tests/data/bug.ped
+family_expr|--pass-only -p tests/data/ashk-trio.ped -v tests/data/ashk-trio.vcf.gz --trio "dn:mom.hom_ref && kid.het && dad.hom_ref" --family-expr 'dnf:fam.every(function(s) {return s.het == s.affected && s.hom_ref == !s.affected})'
+functional|--pass-only -p tests/data/ashk-trio.ped -v tests/data/ashk-trio.vcf.gz --trio "dn:INFO.impactful && mom.hom_ref && kid.het && dad.hom_ref" --family-expr 'dnf:INFO.impactful && fam.every(function(s) {return s.het == s.affected && s.hom_ref == !s.affected})'
+phenotype|--pass-only -p tests/data/ashk-trio.ped -v tests/data/ashk-trio.vcf.gz --trio "dn:INFO.impactful && mom.hom_ref && kid.het && dad.hom_ref" --family-expr 'dnf:INFO.impactful && fam.every(function(s) {var aff=s.phenotype == "2"; return s.het == aff && s.hom_ref == !aff})'
+impactful_genic|--pass-only -p tests/data/ashk-trio.ped -v tests/data/ashk-trio.vcf.gz --trio "imp:INFO.impactful" --trio "gen:INFO.genic"
+impact_order|--info "INFO.highest_impact_order == ImpactOrder.missense" --trio "kh:kid.het" -v tests/data/ashk-trio.vcf.gz -p tests/data/ashk-trio.ped --pass-only
+format_strings|--pass-only --sample-expr 'pid:"PID" in sample && sample.PID == "866319_G_A"' -v tests/data/ashk-trio.vcf.gz --ped tests/data/ashk-trio.ped
+# cases added for slivar-rs: exercise every shipped function in js/slivar-functions.js
+fn_trio_all|--pass-only -v tests/data/ashk-trio.vcf.gz --ped tests/data/ashk-trio.ped --js js/slivar-functions.js --trio "denovo:denovo(kid, mom, dad)" --trio "x_denovo:x_denovo(kid, mom, dad)" --trio "recessive:recessive(kid, mom, dad)" --trio "x_recessive:x_recessive(kid, mom, dad)" --trio "upd:uniparent_disomy(kid, mom, dad)" --trio "comphet_side:comphet_side(kid, mom, dad)" --trio "fake_auto_dom:fake_auto_dom(kid, mom, dad)"
+fn_family_all|--pass-only -v tests/data/ashk-trio.vcf.gz --ped tests/data/ashk-trio.ped --js js/slivar-functions.js --family-expr "seg_dom:fam.every(segregating_dominant)" --family-expr "seg_rec:fam.every(segregating_recessive)" --family-expr "seg_dn:fam.every(segregating_denovo)" --family-expr "leaf:fam.every(affected_het_leaf)"
+fn_region|--pass-only -v tests/data/ashk-trio.vcf.gz --ped tests/data/ashk-trio.ped --region 1:1-2000000 --skip-non-variable --trio "het:kid.het && kid.AB > 0.25 && kid.AB < 0.75"
