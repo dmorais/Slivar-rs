@@ -1,7 +1,10 @@
 //! slivar-rs: a Rust port of slivar (https://github.com/brentp/slivar, MIT).
 
 mod engine;
+mod evaluator;
 mod expr_cmd;
+mod groups;
+mod impact;
 mod ped;
 
 use clap::{Parser, Subcommand};

@@ -3,7 +3,7 @@
 //! implemented (must match upstream) or pending (must fail loudly).
 
 use flate2::read::GzDecoder;
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -32,12 +32,54 @@ fn cases() -> Vec<(String, Vec<String>)> {
         .collect()
 }
 
-fn implemented() -> HashSet<String> {
+/// Case name -> whether family-expression sample lists are compared as sets.
+fn implemented() -> HashMap<String, bool> {
     fs::read_to_string(repo().join("tests/golden/implemented.txt"))
         .unwrap()
         .lines()
         .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
-        .map(|l| l.trim().to_string())
+        .map(|l| {
+            let mut parts = l.split_whitespace();
+            let name = parts.next().unwrap().to_string();
+            let flag = parts.next();
+            assert!(matches!(flag, None | Some("family-order")), "unknown flag in implemented.txt: {l}");
+            (name, flag.is_some())
+        })
+        .collect()
+}
+
+/// Sort the sample ids inside the INFO values of the given labels.
+fn sort_family_lists(vcf: &str, labels: &[String]) -> String {
+    vcf.lines()
+        .map(|line| {
+            if line.starts_with('#') {
+                return line.to_string();
+            }
+            let mut cols: Vec<String> = line.split('\t').map(String::from).collect();
+            if cols.len() > 7 {
+                cols[7] = cols[7]
+                    .split(';')
+                    .map(|item| match item.split_once('=') {
+                        Some((k, v)) if labels.iter().any(|l| l == k) => {
+                            let mut ids: Vec<&str> = v.split(',').collect();
+                            ids.sort_unstable();
+                            format!("{k}={}", ids.join(","))
+                        }
+                        _ => item.to_string(),
+                    })
+                    .collect::<Vec<_>>()
+                    .join(";");
+            }
+            cols.join("\t")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn family_labels(args: &[String]) -> Vec<String> {
+    args.windows(2)
+        .filter(|w| w[0] == "--family-expr")
+        .filter_map(|w| w[1].split_once(':').map(|(name, _)| name.to_string()))
         .collect()
 }
 
@@ -72,20 +114,53 @@ fn run_case(name: &str, args: &[String]) -> Run {
     run
 }
 
-/// Report the first differing line, so a failure names the variant instead of
-/// dumping two multi-megabyte strings.
-fn assert_same_lines(case: &str, what: &str, expected: &str, actual: &str) {
+/// Compare one case with upstream. Returns a description of the first difference.
+fn compare_case(name: &str, args: &[String], family_order: bool) -> Result<(), String> {
+    let expected_dir = repo().join("tests/golden/expected");
+    let run = run_case(name, args);
+    let want_exit: i32 = fs::read_to_string(expected_dir.join(format!("{name}.exit"))).unwrap().trim().parse().unwrap();
+    if run.exit != want_exit {
+        return Err(format!("exit code {} instead of {want_exit}; stderr:\n{}", run.exit, tail(&run.stderr)));
+    }
+    let vcf_path = expected_dir.join(format!("{name}.vcf.gz"));
+    if vcf_path.exists() {
+        let want = read_gz(&vcf_path);
+        let Some(got) = run.vcf else { return Err("no VCF written".into()) };
+        if family_order {
+            let labels = family_labels(args);
+            first_difference("VCF", &sort_family_lists(&want, &labels), &sort_family_lists(&got, &labels))?;
+        } else {
+            first_difference("VCF", &want, &got)?;
+        }
+    }
+    let summary_path = expected_dir.join(format!("{name}.summary"));
+    if summary_path.exists() {
+        let want = fs::read_to_string(&summary_path).unwrap();
+        let Some(got) = run.summary else { return Err("no summary written".into()) };
+        first_difference("summary", &want, &got)?;
+    }
+    Ok(())
+}
+
+fn tail(s: &str) -> String {
+    let lines: Vec<&str> = s.lines().collect();
+    lines[lines.len().saturating_sub(12)..].join("\n")
+}
+
+/// Name the first differing line, so a failure points at one variant instead
+/// of dumping two multi-megabyte strings.
+fn first_difference(what: &str, expected: &str, actual: &str) -> Result<(), String> {
     let (mut e, mut a) = (expected.lines(), actual.lines());
     let mut line = 0;
     loop {
         line += 1;
         match (e.next(), a.next()) {
-            (None, None) => return,
+            (None, None) => return Ok(()),
             (x, y) if x == y => continue,
-            (x, y) => panic!(
-                "case {case}: {what} differs at line {line}\n  upstream: {:?}\n  slivar-rs: {:?}",
-                x, y
-            ),
+            (x, y) => {
+                let clip = |v: Option<&str>| v.map(|t| t.chars().take(600).collect::<String>());
+                return Err(format!("{what} differs at line {line}\n  upstream:  {:?}\n  slivar-rs: {:?}", clip(x), clip(y)));
+            }
         }
     }
 }
@@ -93,42 +168,26 @@ fn assert_same_lines(case: &str, what: &str, expected: &str, actual: &str) {
 #[test]
 fn implemented_cases_match_upstream() {
     let done = implemented();
-    let expected_dir = repo().join("tests/golden/expected");
+    let mut failures = Vec::new();
     let mut checked = 0;
     for (name, args) in cases() {
-        if !done.contains(&name) {
+        let Some(&family_order) = done.get(&name) else {
             continue;
-        }
-        let run = run_case(&name, &args);
-        let want_exit: i32 = fs::read_to_string(expected_dir.join(format!("{name}.exit")))
-            .unwrap()
-            .trim()
-            .parse()
-            .unwrap();
-        assert_eq!(run.exit, want_exit, "case {name}: exit code; stderr:\n{}", run.stderr);
-
-        let vcf_path = expected_dir.join(format!("{name}.vcf.gz"));
-        if vcf_path.exists() {
-            let want = read_gz(&vcf_path);
-            let got = run.vcf.unwrap_or_else(|| panic!("case {name}: no VCF written"));
-            assert_same_lines(&name, "VCF", &want, &got);
-        }
-        let summary_path = expected_dir.join(format!("{name}.summary"));
-        if summary_path.exists() {
-            let want = fs::read_to_string(&summary_path).unwrap();
-            let got = run.summary.unwrap_or_else(|| panic!("case {name}: no summary written"));
-            assert_same_lines(&name, "summary", &want, &got);
+        };
+        if let Err(msg) = compare_case(&name, &args, family_order) {
+            failures.push(format!("case {name}: {msg}"));
         }
         checked += 1;
     }
     assert_eq!(checked, done.len(), "implemented.txt names a case missing from cases.txt");
+    assert!(failures.is_empty(), "{} of {checked} golden cases differ from upstream:\n\n{}", failures.len(), failures.join("\n\n"));
 }
 
 #[test]
 fn pending_cases_fail_loudly() {
     let done = implemented();
     for (name, args) in cases() {
-        if done.contains(&name) {
+        if done.contains_key(&name) {
             continue;
         }
         let run = run_case(&name, &args);
@@ -139,11 +198,19 @@ fn pending_cases_fail_loudly() {
 
 #[test]
 fn pass_through_keeps_every_record_of_a_bgzipped_vcf() {
-    let run = run_case(
-        "passthrough",
-        &["-v".to_string(), "tests/data/ashk-trio.vcf.gz".to_string()],
-    );
+    let args = ["-v", "tests/data/ashk-trio.vcf.gz", "--ped", "tests/data/ashk-trio.ped"].map(String::from);
+    let run = run_case("passthrough", &args);
     assert_eq!(run.exit, 0, "{}", run.stderr);
     let records = run.vcf.unwrap().lines().filter(|l| !l.starts_with('#')).count();
     assert_eq!(records, 9940);
+}
+
+/// The harness itself must notice a wrong answer: a deliberately altered
+/// expression has to produce a difference from the recorded upstream output.
+#[test]
+fn harness_detects_a_changed_expression() {
+    let (_, args) = cases().into_iter().find(|(n, _)| n == "sample_expressions").unwrap();
+    let altered: Vec<String> = args.iter().map(|a| a.replace("sample.DP > 800", "sample.DP > 801")).collect();
+    assert_ne!(args, altered);
+    assert!(compare_case("sample_expressions", &altered, false).is_err());
 }

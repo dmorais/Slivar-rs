@@ -1,0 +1,854 @@
+//! Binds the expression engine to VCF records. Values are decoded from the
+//! record only when an expression asks for them, then cached for the variant.
+
+use crate::engine::interp::{Engine, Host};
+use crate::engine::ir::Program;
+use crate::engine::value::{err, HostObj, JsResult, Value};
+use crate::groups::Group;
+use crate::impact::{self, GeneFields, ImpactOrder};
+use crate::ped::{self, Sample};
+use anyhow::{bail, Result};
+use rust_htslib::bcf::header::{HeaderView, Id};
+use rust_htslib::bcf::Record;
+use rust_htslib::htslib;
+
+pub struct NamedExpr {
+    pub name: String,
+    pub program: Program,
+}
+
+/// One result of evaluating a variant, mirroring upstream's `exResult`.
+pub struct ExResult {
+    pub name: String,
+    pub samples: Vec<String>,
+    /// True for the family-expression case where a family passed but has no
+    /// affected member: the family id is reported and nothing is counted.
+    pub family_only: bool,
+}
+
+struct FmtField {
+    name: String,
+    ty: u32,
+}
+
+enum Column {
+    Int { n: usize, data: Vec<i32> },
+    Float { n: usize, data: Vec<f32> },
+    Str(Vec<String>),
+}
+
+/// Relatives exposed on a sample. Upstream stops assigning attributes at the
+/// first declared parent that is absent from the VCF, so a sample can lack
+/// `mom` and `kids` because its father is missing. This mirrors that.
+struct Relatives {
+    dad: Option<usize>,
+    mom: Option<usize>,
+    kids: Option<Value>,
+}
+
+/// Data fixed for the whole run.
+struct Shared {
+    samples: Vec<Sample>,
+    relatives: Vec<Relatives>,
+    id_names: Vec<String>,
+    gene_fields: Vec<GeneFields>,
+    vcf_columns: Vec<(String, Value)>,
+    impact_order: ImpactOrder,
+    allow_fmt_strings: bool,
+    strict: bool,
+}
+
+/// Data recomputed for each variant.
+#[derive(Default)]
+struct PerVariant {
+    /// Decoded GT allele values (0 = REF, -1 = missing), `ploidy` per sample.
+    gt: Vec<i32>,
+    ploidy: usize,
+    /// Number of alternate alleles per sample; -1 when unknown.
+    alts: Vec<i8>,
+    counts: [usize; 4],
+    fmt: Vec<FmtField>,
+    /// AB computed from AD (upstream prefers it over an AB field that follows AD).
+    computed_ab: Option<Vec<f32>>,
+    columns: Vec<(String, Column)>,
+    /// Values layered over the record's INFO: expression results and impact
+    /// fields. `None` hides a name.
+    info_overrides: Vec<(String, Option<Value>)>,
+}
+
+fn allele_value(raw: i32) -> i32 {
+    if raw < 0 { raw } else { (raw >> 1) - 1 }
+}
+
+/// Number of alternate alleles in a genotype, following hts-nim's `alts`.
+fn genotype_alts(g: &[i32]) -> i8 {
+    if g.len() == 2 {
+        let (g0, g1) = (g[0], g[1]);
+        if g0 >= 0 && g1 >= 0 {
+            return (g0 + g1) as i8;
+        }
+        if (g0 == -1 && g1 == -1) || g1 < -1 {
+            return -1;
+        }
+        if g0 <= -1 {
+            return g1 as i8;
+        }
+        if g1 <= -1 {
+            return g0 as i8;
+        }
+    }
+    if g.len() == 1 && g[0] <= -1 {
+        return -1;
+    }
+    let known: Vec<i32> = g.iter().copied().filter(|&v| v >= 0).collect();
+    if known.is_empty() { -1 } else { known.iter().sum::<i32>() as i8 }
+}
+
+fn id_names(header: &HeaderView) -> Vec<String> {
+    // SAFETY: `header.inner` is a valid header for the lifetime of the view;
+    // n[BCF_DT_ID] is the length of its id dictionary.
+    let n = unsafe { (*header.as_ptr()).n[htslib::BCF_DT_ID as usize] } as u32;
+    (0..n).map(|i| String::from_utf8_lossy(&header.id_to_name(Id(i))).into_owned()).collect()
+}
+
+fn unpack(rec: &Record) {
+    // SAFETY: `rec.inner` is a valid record; unpacking is idempotent.
+    unsafe {
+        htslib::bcf_unpack(rec.inner, htslib::BCF_UN_ALL as i32);
+    }
+}
+
+fn raw_fmt_fields(rec: &Record, names: &[String]) -> Vec<FmtField> {
+    unpack(rec);
+    // SAFETY: after unpacking, `d.fmt` holds `n_fmt` initialised entries.
+    unsafe {
+        let b = &*rec.inner;
+        (0..b.n_fmt() as usize)
+            .map(|i| {
+                let f = &*b.d.fmt.add(i);
+                FmtField { name: names[f.id as usize].clone(), ty: f.type_ as u32 }
+            })
+            .collect()
+    }
+}
+
+/// (name, stored type, length, string bytes for character fields)
+fn raw_info_field(rec: &Record, names: &[String], wanted: &str) -> Option<(u32, usize, Option<String>)> {
+    unpack(rec);
+    // SAFETY: after unpacking, `d.info` holds `n_info` initialised entries;
+    // an entry with a null `vptr` was removed and is skipped.
+    unsafe {
+        let b = &*rec.inner;
+        for i in 0..b.n_info() as usize {
+            let f = &*b.d.info.add(i);
+            if f.vptr.is_null() || names[f.key as usize] != wanted {
+                continue;
+            }
+            let ty = f.type_ as u32;
+            let len = f.len as usize;
+            let text = (ty == htslib::BCF_BT_CHAR).then(|| {
+                let bytes = std::slice::from_raw_parts(f.vptr, len);
+                let end = bytes.iter().position(|&c| c == 0).unwrap_or(len);
+                String::from_utf8_lossy(&bytes[..end]).into_owned()
+            });
+            return Some((ty, len, text));
+        }
+    }
+    None
+}
+
+fn filter_names(rec: &Record, names: &[String]) -> String {
+    unpack(rec);
+    // SAFETY: after unpacking, `d.flt` holds `n_flt` filter ids.
+    unsafe {
+        let b = &*rec.inner;
+        let n = b.d.n_flt as usize;
+        if n == 0 {
+            return "PASS".to_string();
+        }
+        (0..n).map(|i| names[*b.d.flt.add(i) as usize].clone()).collect::<Vec<_>>().join(";")
+    }
+}
+
+fn is_int(ty: u32) -> bool {
+    matches!(ty, htslib::BCF_BT_INT8 | htslib::BCF_BT_INT16 | htslib::BCF_BT_INT32)
+}
+
+fn nums<T: Copy + Into<f64>>(values: &[T]) -> Value {
+    if values.len() == 1 {
+        Value::Num(values[0].into())
+    } else {
+        Value::array(values.iter().map(|&v| Value::Num(v.into())).collect())
+    }
+}
+
+struct VariantHost<'a> {
+    rec: &'a Record,
+    shared: &'a Shared,
+    pv: &'a mut PerVariant,
+}
+
+impl VariantHost<'_> {
+    fn unknown<T>(&self, name: &str) -> JsResult<T> {
+        err(format!("unknown attribute:{name}"))
+    }
+
+    fn column(&mut self, name: &str) -> Option<&Column> {
+        if let Some(i) = self.pv.columns.iter().position(|(n, _)| n == name) {
+            return Some(&self.pv.columns[i].1);
+        }
+        let field = self.pv.fmt.iter().find(|f| f.name == name)?;
+        let tag = name.as_bytes();
+        let column = if is_int(field.ty) {
+            let v = self.rec.format(tag).integer().ok()?;
+            let n = v.first().map(|s| s.len()).unwrap_or(0);
+            Column::Int { n, data: v.iter().flat_map(|s| s.iter().copied()).collect() }
+        } else if field.ty == htslib::BCF_BT_FLOAT {
+            let v = self.rec.format(tag).float().ok()?;
+            let n = v.first().map(|s| s.len()).unwrap_or(0);
+            Column::Float { n, data: v.iter().flat_map(|s| s.iter().copied()).collect() }
+        } else if field.ty == htslib::BCF_BT_CHAR {
+            if !self.shared.allow_fmt_strings {
+                return None;
+            }
+            let v = self.rec.format(tag).string().ok()?;
+            Column::Str(v.iter().map(|s| String::from_utf8_lossy(s).trim_end_matches('\0').to_string()).collect())
+        } else {
+            return None;
+        };
+        self.pv.columns.push((name.to_string(), column));
+        self.pv.columns.last().map(|(_, c)| c)
+    }
+
+    fn sample_attr(&mut self, i: usize, name: &str) -> JsResult<Option<Value>> {
+        let shared = self.shared;
+        let s = &shared.samples[i];
+        let rel = &shared.relatives[i];
+        let has_gt = !self.pv.alts.is_empty();
+        let alt = self.pv.alts.get(i).copied().unwrap_or(-1);
+        Ok(Some(match name {
+            "affected" => Value::Bool(s.affected),
+            "phenotype" => Value::str(&s.phenotype),
+            "sex" => Value::str(s.sex.as_str()),
+            "id" => Value::str(&s.id),
+            "dad" => match rel.dad {
+                Some(d) => Value::Host(HostObj::Sample(d as u32)),
+                None => return Ok(None),
+            },
+            "mom" => match rel.mom {
+                Some(m) => Value::Host(HostObj::Sample(m as u32)),
+                None => return Ok(None),
+            },
+            "kids" => match &rel.kids {
+                Some(k) => k.clone(),
+                None => return Ok(None),
+            },
+            "hom_ref" if has_gt => Value::Bool(alt == 0),
+            "het" if has_gt => Value::Bool(alt == 1),
+            "hom_alt" if has_gt => Value::Bool(alt == 2),
+            "unknown" if has_gt => Value::Bool(!(0..=2).contains(&alt)),
+            "alts" if has_gt => Value::Num(f64::from(alt)),
+            "GT" if self.pv.ploidy > 0 => {
+                let p = self.pv.ploidy;
+                Value::array(self.pv.gt[i * p..(i + 1) * p].iter().map(|&a| Value::Num(f64::from(a))).collect())
+            }
+            "AB" if self.pv.computed_ab.is_some() => {
+                Value::Num(f64::from(self.pv.computed_ab.as_ref().expect("checked")[i]))
+            }
+            _ => match self.column(name) {
+                Some(Column::Int { n, data }) if *n > 0 => nums(&data[i * n..(i + 1) * n]),
+                Some(Column::Float { n, data }) if *n > 0 => nums(&data[i * n..(i + 1) * n]),
+                Some(Column::Str(values)) => Value::str(&values[i]),
+                _ => return Ok(None),
+            },
+        }))
+    }
+
+    fn info_attr(&mut self, name: &str) -> JsResult<Option<Value>> {
+        if let Some((_, v)) = self.pv.info_overrides.iter().rev().find(|(n, _)| n == name) {
+            return Ok(v.clone());
+        }
+        // Upstream never copies these two from the record; it sets its own.
+        if name == "impactful" || name == "genic" {
+            return Ok(None);
+        }
+        let Some((ty, _len, text)) = raw_info_field(self.rec, &self.shared.id_names, name) else {
+            return Ok(None);
+        };
+        let tag = name.as_bytes();
+        let decode_error = |e: rust_htslib::errors::Error| crate::engine::value::JsError(format!("couldn't get field:{name}: {e}"));
+        Ok(Some(if let Some(text) = text {
+            Value::str(&text)
+        } else if ty == htslib::BCF_BT_FLOAT {
+            match self.rec.info(tag).float().map_err(decode_error)? {
+                Some(v) => nums(&v),
+                None => return Ok(None),
+            }
+        } else if is_int(ty) {
+            match self.rec.info(tag).integer().map_err(decode_error)? {
+                Some(v) => nums(&v),
+                None => return Ok(None),
+            }
+        } else {
+            Value::Bool(true)
+        }))
+    }
+
+    fn variant_attr(&mut self, name: &str) -> JsResult<Option<Value>> {
+        let rec = self.rec;
+        let calc = !self.pv.alts.is_empty();
+        let c = self.pv.counts;
+        let total: usize = c.iter().sum();
+        let aaf = if c[3] != total { (2 * c[2] + c[1]) as f64 / (2 * total - 2 * c[3]) as f64 } else { 0.0 };
+        Ok(Some(match name {
+            "FILTER" => Value::str(&filter_names(rec, &self.shared.id_names)),
+            "CHROM" => {
+                let rid = rec.rid().ok_or_else(|| crate::engine::value::JsError("variant without a contig".into()))?;
+                let name = rec.header().rid2name(rid).map_err(|e| crate::engine::value::JsError(e.to_string()))?;
+                Value::str(&String::from_utf8_lossy(name))
+            }
+            "start" => Value::Num(rec.pos() as f64),
+            "stop" => Value::Num((rec.pos() + rec.rlen()) as f64),
+            "POS" => Value::Num((rec.pos() + 1) as f64),
+            "QUAL" => {
+                let q = rec.qual();
+                Value::Num(if q.is_nan() { 0.0 } else { f64::from(q) })
+            }
+            "REF" => Value::str(&String::from_utf8_lossy(rec.alleles()[0])),
+            "ALT" => Value::array(rec.alleles()[1..].iter().map(|a| Value::str(&String::from_utf8_lossy(a))).collect()),
+            "is_multiallelic" => Value::Bool(rec.allele_count() > 2),
+            "ID" => Value::str(&String::from_utf8_lossy(&rec.id())),
+            "INFO" => Value::Host(HostObj::Info),
+            "aaf" if calc => Value::Num(aaf),
+            "hwe_score" if calc => Value::Num(hwe_score(c, aaf)),
+            "call_rate" if calc => Value::Num(1.0 - c[3] as f64 / self.pv.alts.len() as f64),
+            "num_hom_ref" if calc => Value::Num(c[0] as f64),
+            "num_het" if calc => Value::Num(c[1] as f64),
+            "num_hom_alt" if calc => Value::Num(c[2] as f64),
+            "num_unknown" if calc => Value::Num(c[3] as f64),
+            _ => return Ok(None),
+        }))
+    }
+
+    fn lookup(&mut self, obj: HostObj, name: &str) -> JsResult<Option<Value>> {
+        match obj {
+            HostObj::Sample(i) => self.sample_attr(i as usize, name),
+            HostObj::Info => self.info_attr(name),
+            HostObj::Variant => self.variant_attr(name),
+            HostObj::ImpactOrder => Ok(self.shared.impact_order.get(name).map(|&v| Value::Num(f64::from(v)))),
+            HostObj::Vcf => Ok(self.shared.vcf_columns.iter().find(|(n, _)| n == name).map(|(_, v)| v.clone())),
+            HostObj::Math => Ok(match name {
+                "PI" => Some(Value::Num(std::f64::consts::PI)),
+                "E" => Some(Value::Num(std::f64::consts::E)),
+                _ => None,
+            }),
+            HostObj::Empty => Ok(None),
+        }
+    }
+}
+
+/// Hardy-Weinberg chi-square deviation, as upstream computes it.
+fn hwe_score(counts: [usize; 4], aaf: f64) -> f64 {
+    let n_called = (counts[0] + counts[1] + counts[2]) as f64;
+    let raf = 1.0 - aaf;
+    let expected = [raf * raf * n_called, 2.0 * raf * aaf * n_called, aaf * aaf * n_called];
+    (0..3).map(|i| (counts[i] as f64 - expected[i]).powi(2) / expected[i].max(1.0)).sum()
+}
+
+impl Host for VariantHost<'_> {
+    fn get(&mut self, obj: HostObj, name: &str) -> JsResult<Value> {
+        match self.lookup(obj, name)? {
+            Some(v) => Ok(v),
+            // VCF, Math and the empty placeholder are plain objects upstream.
+            None if matches!(obj, HostObj::Vcf | HostObj::Math | HostObj::Empty) || !self.shared.strict => Ok(Value::Undefined),
+            None => self.unknown(name),
+        }
+    }
+
+    fn has(&mut self, obj: HostObj, name: &str) -> bool {
+        matches!(self.lookup(obj, name), Ok(Some(_)))
+    }
+
+    fn debug(&mut self, message: &str) {
+        eprintln!("{message}");
+    }
+}
+
+/// Per-row view of a group: which engine global each column binds to.
+struct BoundGroup {
+    slots: Vec<u32>,
+    group: Group,
+}
+
+pub struct Config {
+    pub skip_non_variable: bool,
+    pub allow_fmt_strings: bool,
+    pub strict: bool,
+    pub impact_order: ImpactOrder,
+}
+
+pub struct Evaluator {
+    engine: Engine,
+    shared: Shared,
+    pv: PerVariant,
+    info_expr: Option<Program>,
+    pub trio_exprs: Vec<NamedExpr>,
+    /// Group expressions followed by sample expressions, as upstream orders them.
+    pub group_exprs: Vec<NamedExpr>,
+    pub family_exprs: Vec<NamedExpr>,
+    /// (kid, dad, mom)
+    trios: Vec<[usize; 3]>,
+    families: Vec<Vec<usize>>,
+    groups: Vec<BoundGroup>,
+    slot_kid: u32,
+    slot_dad: u32,
+    slot_mom: u32,
+    slot_fam: u32,
+    skip_non_variable: bool,
+    info_warnings: usize,
+}
+
+/// Find the CSQ-style fields upstream would use. For each of ANN, CSQ, BCSQ
+/// it takes that field's description, or falls back to the first of CSQ,
+/// BCSQ, ANN that has one. That fallback is why `VCF.CSQ` exists for a VCF
+/// annotated only with BCSQ.
+pub fn detect_gene_fields(descriptions: &dyn Fn(&str) -> Option<String>) -> Result<Vec<GeneFields>> {
+    let mut out = Vec::new();
+    for field in ["ANN", "CSQ", "BCSQ"] {
+        let description = [field, "CSQ", "BCSQ", "ANN"].iter().find_map(|f| descriptions(f));
+        let Some(description) = description else { continue };
+        match impact::gene_fields(field, &description) {
+            Ok(Some(gf)) => out.push(gf),
+            Ok(None) => {}
+            Err(msg) => bail!(msg),
+        }
+    }
+    Ok(out)
+}
+
+#[allow(clippy::too_many_arguments)]
+impl Evaluator {
+    pub fn new(
+        header: &HeaderView,
+        samples: Vec<Sample>,
+        groups: Vec<Group>,
+        gene_fields: Vec<GeneFields>,
+        config: Config,
+    ) -> Result<Self> {
+        let mut engine = Engine::new();
+        engine.set_global_by_name("INFO", Value::Host(HostObj::Info));
+        engine.set_global_by_name("variant", Value::Host(HostObj::Variant));
+        engine.set_global_by_name("VCF", Value::Host(HostObj::Vcf));
+        engine.set_global_by_name("ImpactOrder", Value::Host(HostObj::ImpactOrder));
+        engine.set_global_by_name("empty", Value::Host(HostObj::Empty));
+
+        let prelude = engine.compile_js(include_str!("engine/prelude.js")).map_err(anyhow::Error::msg)?;
+        let mut no_host = NoHost;
+        engine.run(&prelude, &mut no_host).map_err(|e| anyhow::anyhow!("error loading prelude: {e}"))?;
+
+        let relatives = samples
+            .iter()
+            .map(|s| {
+                let mut rel = Relatives { dad: None, mom: None, kids: None };
+                if s.dad_declared() {
+                    match s.dad {
+                        Some(d) => rel.dad = Some(d),
+                        None => return rel,
+                    }
+                }
+                if s.mom_declared() {
+                    match s.mom {
+                        Some(m) => rel.mom = Some(m),
+                        None => return rel,
+                    }
+                }
+                rel.kids = Some(Value::array(s.kids.iter().map(|&k| Value::Host(HostObj::Sample(k as u32))).collect()));
+                rel
+            })
+            .collect();
+
+        let mut families: Vec<(String, Vec<usize>)> = Vec::new();
+        for (i, s) in samples.iter().enumerate() {
+            match families.iter_mut().find(|(f, _)| *f == s.family_id) {
+                Some((_, members)) => members.push(i),
+                None => families.push((s.family_id.clone(), vec![i])),
+            }
+        }
+
+        let trios = ped::trio_kids(&samples)
+            .into_iter()
+            .map(|k| [k, samples[k].dad.expect("trio"), samples[k].mom.expect("trio")])
+            .collect();
+
+        let bound_groups = groups
+            .into_iter()
+            .map(|g| BoundGroup { slots: g.header.iter().map(|h| engine.global_slot(h)).collect(), group: g })
+            .collect();
+
+        let vcf_columns = gene_fields
+            .iter()
+            .map(|g| (g.csq_field.clone(), Value::array(g.columns.iter().map(|c| Value::str(c)).collect())))
+            .collect();
+
+        Ok(Evaluator {
+            slot_kid: engine.global_slot("kid"),
+            slot_dad: engine.global_slot("dad"),
+            slot_mom: engine.global_slot("mom"),
+            slot_fam: engine.global_slot("fam"),
+            engine,
+            shared: Shared {
+                samples,
+                relatives,
+                id_names: id_names(header),
+                gene_fields,
+                vcf_columns,
+                impact_order: config.impact_order,
+                allow_fmt_strings: config.allow_fmt_strings,
+                strict: config.strict,
+            },
+            pv: PerVariant::default(),
+            info_expr: None,
+            trio_exprs: Vec::new(),
+            group_exprs: Vec::new(),
+            family_exprs: Vec::new(),
+            trios,
+            families: families.into_iter().map(|(_, m)| m).collect(),
+            groups: bound_groups,
+            skip_non_variable: config.skip_non_variable,
+            info_warnings: 0,
+        })
+    }
+
+    pub fn samples(&self) -> &[Sample] {
+        &self.shared.samples
+    }
+
+    pub fn n_trios(&self) -> usize {
+        self.trios.len()
+    }
+
+    pub fn trio_kid_ids(&self) -> Vec<String> {
+        self.trios.iter().map(|t| self.shared.samples[t[0]].id.clone()).collect()
+    }
+
+    pub fn compile(&mut self, source: &str) -> Result<Program> {
+        self.engine.compile_js(source).map_err(anyhow::Error::msg)
+    }
+
+    pub fn set_info_expr(&mut self, source: &str) -> Result<()> {
+        self.info_expr = Some(self.compile(source)?);
+        Ok(())
+    }
+
+    pub fn has_info_expr(&self) -> bool {
+        self.info_expr.is_some()
+    }
+
+    pub fn has_sample_expressions(&self) -> bool {
+        !(self.trio_exprs.is_empty() && self.group_exprs.is_empty() && self.family_exprs.is_empty())
+    }
+
+    /// Add the single-column `sample` group used by `--sample-expr`.
+    pub fn add_sample_group(&mut self) {
+        let n = self.shared.samples.len();
+        let group = Group { header: vec!["sample".into()], plural: vec![false], rows: (0..n).map(|i| vec![vec![i]]).collect() };
+        let slots = vec![self.engine.global_slot("sample")];
+        self.groups.push(BoundGroup { slots, group });
+    }
+
+    /// Run a functions file (`--js`) so its functions and variables become globals.
+    pub fn load_functions(&mut self, source: &str) -> Result<()> {
+        let program = self.engine.compile_js(source).map_err(|e| anyhow::anyhow!("error evaluating code: {e}"))?;
+        let mut no_host = NoHost;
+        self.engine.run(&program, &mut no_host).map_err(|e| anyhow::anyhow!("error evaluating code: {e}"))?;
+        Ok(())
+    }
+
+    /// Decode genotypes and the FORMAT layout, and compute impact fields.
+    fn prepare(&mut self, rec: &mut Record) -> Result<()> {
+        let n_samples = rec.sample_count() as usize;
+        let alt_len = (rec.allele_count() as usize).saturating_sub(1);
+        let pv = &mut self.pv;
+        pv.columns.clear();
+        pv.info_overrides.clear();
+        pv.computed_ab = None;
+        pv.gt.clear();
+        pv.alts.clear();
+        pv.ploidy = 0;
+        pv.counts = [0; 4];
+        pv.fmt = raw_fmt_fields(rec, &self.shared.id_names);
+
+        if n_samples > 0 && pv.fmt.iter().any(|f| f.name == "GT") {
+            let raw = rec.format(b"GT").integer()?;
+            pv.ploidy = raw.first().map(|s| s.len()).unwrap_or(0);
+            for g in raw.iter() {
+                pv.gt.extend(g.iter().map(|&a| allele_value(a)));
+            }
+            if pv.ploidy > 0 {
+                pv.alts = pv.gt.chunks(pv.ploidy).map(genotype_alts).collect();
+            }
+            for &a in &pv.alts {
+                let bucket = if (0..=2).contains(&a) { a as usize } else { 3 };
+                pv.counts[bucket] += 1;
+            }
+        }
+
+        // AB: computed from AD unless an AB field precedes AD in the record.
+        let ad = pv.fmt.iter().position(|f| f.name == "AD");
+        let ab = pv.fmt.iter().position(|f| f.name == "AB");
+        if let Some(ad_pos) = ad {
+            if ab.is_none_or(|ab_pos| ad_pos < ab_pos) && is_int(pv.fmt[ad_pos].ty) {
+                let values = rec.format(b"AD").integer()?;
+                let n = values.first().map(|s| s.len()).unwrap_or(0);
+                let flat: Vec<i32> = values.iter().flat_map(|s| s.iter().copied()).collect();
+                // Upstream reads AD with a stride of (ALT count + 1) after
+                // checking the field holds (1 + max(1, ALT count)) values per
+                // sample. The two differ for records without an ALT allele;
+                // the indexing below reproduces upstream there too.
+                let stride = alt_len + 1;
+                if n == 1 + alt_len.max(1) && n_samples > 0 {
+                    let computed = (0..n_samples)
+                        .map(|i| {
+                            let r = flat[stride * i] as f32;
+                            let mut a = flat.get(stride * i + 1).copied().unwrap_or(0) as f32;
+                            for j in 2..stride {
+                                a += flat[stride * i + j] as f32;
+                            }
+                            if r < 0.0 || a < 0.0 { -1.0 } else { a / (a + r).max(1.0) }
+                        })
+                        .collect();
+                    pv.computed_ab = Some(computed);
+                } else {
+                    eprintln!("[slivar] error !!! please decompose and normalize after setting Number=A for the AD field in your VCF header");
+                    eprintln!("         see: https://github.com/brentp/slivar/wiki/decomposing-and-subsetting-vcfs");
+                }
+            }
+        }
+        if pv.computed_ab.is_some() || ad.zip(ab).is_some_and(|(a, b)| a < b) {
+            // The record's own AB is ignored once AD has been seen first.
+            pv.fmt.retain(|f| f.name != "AB");
+        }
+
+        if rec.allele_count() > 2 {
+            let chrom = rec.rid().and_then(|r| rec.header().rid2name(r).ok()).map(|c| String::from_utf8_lossy(c).into_owned()).unwrap_or_default();
+            eprintln!(
+                "[slivar] warning! found multiallelic site at {chrom}:{}. slivar will do sane things with this, but it's better to decompose",
+                rec.pos() + 1
+            );
+        }
+
+        if !self.shared.gene_fields.is_empty() {
+            let mut impactful = false;
+            let mut genic = false;
+            let mut highest = impact::NO_IMPACT_ORDER;
+            for gf in &self.shared.gene_fields {
+                if let Some((_, _, Some(text))) = raw_info_field(rec, &self.shared.id_names, &gf.csq_field) {
+                    let warnings = &mut self.info_warnings;
+                    let h = impact::highest_impact(&text, gf, &self.shared.impact_order, |m| {
+                        *warnings += 1;
+                        eprintln!("{m}");
+                    });
+                    highest = highest.min(h.order);
+                    impactful |= h.impactful;
+                    genic |= h.genic;
+                }
+            }
+            for (tag, on) in [(&b"impactful"[..], impactful), (&b"genic"[..], genic)] {
+                if on { rec.push_info_flag(tag)? } else { rec.clear_info_flag(tag)? }
+            }
+            rec.push_info_integer(b"highest_impact_order", &[highest])?;
+            pv.info_overrides.push(("impactful".into(), Some(Value::Bool(impactful))));
+            pv.info_overrides.push(("highest_impact_order".into(), Some(Value::Num(f64::from(highest)))));
+            pv.info_overrides.push(("genic".into(), Some(Value::Bool(genic))));
+        }
+        Ok(())
+    }
+
+    /// Evaluate every expression on one variant. `nerrors` counts expression
+    /// errors, which upstream tolerates up to a fraction of all variants.
+    pub fn evaluate(&mut self, rec: &mut Record, nerrors: &mut usize) -> Result<Vec<ExResult>> {
+        self.prepare(rec)?;
+        let pass_through = || vec![ExResult { name: String::new(), samples: Vec::new(), family_only: false }];
+        if self.info_expr.is_none() && !self.has_sample_expressions() {
+            return Ok(pass_through());
+        }
+
+        let Evaluator { engine, shared, pv, info_expr, trio_exprs, group_exprs, family_exprs, trios, families, groups, .. } = self;
+        let mut host = VariantHost { rec, shared, pv };
+
+        if let Some(program) = info_expr {
+            match engine.check(program, &mut host) {
+                Ok(true) => {}
+                Ok(false) => return Ok(Vec::new()),
+                Err(e) => {
+                    // Upstream passes the variant when the INFO expression errors.
+                    eprintln!("[slivar] error evaluating info expression (this can happen if a field is missing):");
+                    eprintln!("error from duktape: {e} for expression:{}\n", program.source);
+                }
+            }
+        }
+        if trio_exprs.is_empty() && group_exprs.is_empty() && family_exprs.is_empty() {
+            return Ok(pass_through());
+        }
+        let mut out = Vec::new();
+        if trios.is_empty() && groups.is_empty() && families.is_empty() {
+            return Ok(out);
+        }
+        let ids = |idx: &[usize]| -> Vec<String> { idx.iter().map(|&i| shared.samples[i].id.clone()).collect() };
+        let warn = |e: &dyn std::fmt::Display, source: &str, host: &VariantHost, nerrors: &mut usize| {
+            *nerrors += 1;
+            if *nerrors < 10 {
+                eprintln!("[slivar] javascript error. this can some times happen when a field is missing.");
+                eprintln!("error from duktape: {e} for expression:{source}\n");
+                eprintln!("[slivar] occured with variant:{}:{}", String::from_utf8_lossy(&host.rec.id()), host.rec.pos() + 1);
+                eprintln!("[slivar] continuing execution.");
+            }
+            if *nerrors == 10 {
+                eprintln!("[slivar] not reporting further errors.");
+            }
+        };
+        let finish = |host: &mut VariantHost, out: &mut Vec<ExResult>, name: &str, matching: Vec<String>| {
+            if matching.is_empty() {
+                host.pv.info_overrides.push((name.to_string(), None));
+            } else {
+                host.pv.info_overrides.push((name.to_string(), Some(Value::str(&matching.join(",")))));
+                out.push(ExResult { name: name.to_string(), samples: matching, family_only: false });
+            }
+        };
+
+        for expr in trio_exprs.iter() {
+            let mut matching = Vec::new();
+            for trio in trios.iter() {
+                if self.skip_non_variable && trio.iter().all(|&s| host.pv.alts.get(s).copied().unwrap_or(-1) <= 0) {
+                    continue;
+                }
+                engine.set_global(self.slot_kid, Value::Host(HostObj::Sample(trio[0] as u32)));
+                engine.set_global(self.slot_dad, Value::Host(HostObj::Sample(trio[1] as u32)));
+                engine.set_global(self.slot_mom, Value::Host(HostObj::Sample(trio[2] as u32)));
+                match engine.check(&expr.program, &mut host) {
+                    Ok(true) => matching.push(trio[0]),
+                    Ok(false) => {}
+                    Err(e) => warn(&e, &expr.program.source, &host, nerrors),
+                }
+            }
+            finish(&mut host, &mut out, &expr.name, ids(&matching));
+        }
+
+        for expr in group_exprs.iter() {
+            let mut matching = Vec::new();
+            for bound in groups.iter() {
+                for row in &bound.group.rows {
+                    for (k, col) in row.iter().enumerate() {
+                        let value = if col.is_empty() {
+                            Value::Host(HostObj::Empty)
+                        } else if !bound.group.plural[k] {
+                            Value::Host(HostObj::Sample(col[0] as u32))
+                        } else {
+                            Value::array(col.iter().map(|&s| Value::Host(HostObj::Sample(s as u32))).collect())
+                        };
+                        engine.set_global(bound.slots[k], value);
+                    }
+                    match engine.check(&expr.program, &mut host) {
+                        Ok(true) => match row.first().and_then(|c| c.first()) {
+                            Some(&first) => matching.push(first),
+                            None => bail!("group rows must have a sample in their first column"),
+                        },
+                        Ok(false) => {}
+                        Err(e) => warn(&e, &expr.program.source, &host, nerrors),
+                    }
+                }
+            }
+            finish(&mut host, &mut out, &expr.name, ids(&matching));
+        }
+
+        for expr in family_exprs.iter() {
+            let mut matching = Vec::new();
+            for fam in families.iter() {
+                engine.set_global(self.slot_fam, Value::array(fam.iter().map(|&s| Value::Host(HostObj::Sample(s as u32))).collect()));
+                match engine.check(&expr.program, &mut host) {
+                    Ok(true) => {
+                        let affected: Vec<usize> = fam.iter().copied().filter(|&s| shared.samples[s].affected).collect();
+                        if affected.is_empty() {
+                            let family_id = shared.samples[fam[0]].family_id.clone();
+                            if *nerrors < 10 {
+                                eprintln!(
+                                    "[slivar] WARNING !!! using --family-expr without any affected samples. Adding family_id: '{family_id}' to the INFO list for '{}'",
+                                    expr.name
+                                );
+                                *nerrors += 1;
+                                if *nerrors == 10 {
+                                    eprintln!("[slivar] not reporting futher warnings");
+                                }
+                            }
+                            out.push(ExResult { name: expr.name.clone(), samples: vec![family_id], family_only: true });
+                        } else {
+                            matching.extend(affected);
+                        }
+                    }
+                    Ok(false) => {}
+                    Err(e) => warn(&e, &expr.program.source, &host, nerrors),
+                }
+            }
+            finish(&mut host, &mut out, &expr.name, ids(&matching));
+        }
+        Ok(out)
+    }
+}
+
+/// Host used while loading function files, before any variant exists.
+struct NoHost;
+
+impl Host for NoHost {
+    fn get(&mut self, _obj: HostObj, name: &str) -> JsResult<Value> {
+        err(format!("unknown attribute:{name} (no variant is loaded yet)"))
+    }
+    fn has(&mut self, _obj: HostObj, _name: &str) -> bool {
+        false
+    }
+    fn debug(&mut self, message: &str) {
+        eprintln!("{message}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn allele_values_decode_like_htslib() {
+        assert_eq!(allele_value(0), -1); // missing
+        assert_eq!(allele_value(2), 0); // REF, unphased
+        assert_eq!(allele_value(5), 1); // first ALT, phased
+        assert!(allele_value(i32::MIN + 1) < -1); // vector end
+    }
+
+    #[test]
+    fn alts_follow_upstream_rules() {
+        assert_eq!(genotype_alts(&[0, 0]), 0);
+        assert_eq!(genotype_alts(&[0, 1]), 1);
+        assert_eq!(genotype_alts(&[1, 1]), 2);
+        assert_eq!(genotype_alts(&[-1, -1]), -1);
+        assert_eq!(genotype_alts(&[-1, 1]), 1); // ./1
+        assert_eq!(genotype_alts(&[0, -1]), 0); // 0/.
+        assert_eq!(genotype_alts(&[1, i32::MIN + 1]), -1); // haploid call padded to diploid
+        assert_eq!(genotype_alts(&[-1]), -1);
+        assert_eq!(genotype_alts(&[1]), 1);
+        assert_eq!(genotype_alts(&[0, 1, 1]), 2);
+    }
+
+    #[test]
+    fn hwe_is_zero_at_equilibrium() {
+        // 25 hom-ref, 50 het, 25 hom-alt at allele frequency 0.5
+        assert!(hwe_score([25, 50, 25, 0], 0.5).abs() < 1e-9);
+        assert!(hwe_score([50, 0, 50, 0], 0.5) > 6.0);
+    }
+
+    #[test]
+    fn gene_field_detection_uses_upstream_fallback() {
+        let bcsq = "x. Format: '[*]consequence|gene|transcript|biotype'".to_string();
+        let found = detect_gene_fields(&|f| (f == "BCSQ").then(|| bcsq.clone())).unwrap();
+        let names: Vec<&str> = found.iter().map(|g| g.csq_field.as_str()).collect();
+        assert_eq!(names, vec!["ANN", "CSQ", "BCSQ"]);
+        assert!(detect_gene_fields(&|_| None).unwrap().is_empty());
+    }
+}

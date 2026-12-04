@@ -1,6 +1,5 @@
 //! Pedigree (.ped) parsing and matching of pedigree samples to VCF samples.
-// Several fields are read only by the expression evaluator (milestone M2).
-#![allow(dead_code)]
+//! Behaviour follows brentp/pedfile, which upstream slivar uses.
 
 use anyhow::{bail, Context, Result};
 use std::collections::HashMap;
@@ -24,7 +23,9 @@ impl Sex {
     }
 }
 
-/// One row of a pedigree file. Parents are indices into the owning `Vec<Sample>`.
+/// One pedigree row. After `match_to_vcf`, the position of a sample in the
+/// returned list equals its column in the (subsetted) VCF, and `dad`, `mom`
+/// and `kids` are positions in that same list.
 #[derive(Debug, Clone)]
 pub struct Sample {
     pub family_id: String,
@@ -35,23 +36,33 @@ pub struct Sample {
     /// Raw phenotype column, kept as text because expressions can read it.
     pub phenotype: String,
     pub affected: bool,
-    /// Column index of this sample in the VCF, set by `match_to_vcf`.
-    pub vcf_index: Option<usize>,
     pub dad: Option<usize>,
     pub mom: Option<usize>,
     pub kids: Vec<usize>,
+}
+
+impl Sample {
+    /// A parent is "declared" when the pedigree names one, whether or not
+    /// that parent has its own row or appears in the VCF.
+    pub fn dad_declared(&self) -> bool {
+        !is_missing_parent(&self.paternal_id)
+    }
+
+    pub fn mom_declared(&self) -> bool {
+        !is_missing_parent(&self.maternal_id)
+    }
 }
 
 fn is_missing_parent(id: &str) -> bool {
     matches!(id, "0" | "-9" | "" | ".")
 }
 
-/// Parse pedigree text: six whitespace-separated columns, `#` starts a comment line.
+/// Parse pedigree text: six columns, `#` starts a comment line.
 pub fn parse_ped_str(text: &str) -> Result<Vec<Sample>> {
     let mut samples = Vec::new();
     for (line_no, line) in text.lines().enumerate() {
         let line = line.trim_end();
-        if line.is_empty() || line.starts_with('#') {
+        if line.trim().is_empty() || line.starts_with('#') {
             continue;
         }
         let cols: Vec<&str> = line.split_whitespace().collect();
@@ -62,13 +73,16 @@ pub fn parse_ped_str(text: &str) -> Result<Vec<Sample>> {
                 cols.len()
             );
         }
+        if cols[1] == cols[2] || cols[1] == cols[3] {
+            bail!("sample {} has self as parent", cols[1]);
+        }
         let sex = match cols[4].to_ascii_lowercase().as_str() {
             "1" | "male" => Sex::Male,
             "2" | "female" => Sex::Female,
             _ => Sex::Unknown,
         };
         let phenotype = cols[5].to_string();
-        let affected = matches!(phenotype.to_ascii_lowercase().as_str(), "2" | "affected");
+        let affected = matches!(phenotype.to_ascii_lowercase().as_str(), "2" | "affected" | "yes");
         samples.push(Sample {
             family_id: cols[0].to_string(),
             id: cols[1].to_string(),
@@ -77,7 +91,6 @@ pub fn parse_ped_str(text: &str) -> Result<Vec<Sample>> {
             sex,
             phenotype,
             affected,
-            vcf_index: None,
             dad: None,
             mom: None,
             kids: Vec::new(),
@@ -92,52 +105,37 @@ pub fn parse_ped(path: &str) -> Result<Vec<Sample>> {
     parse_ped_str(&text).with_context(|| format!("while parsing ped file: {path}"))
 }
 
-/// Resolve parent ids to indices (within the same family) and fill `kids`.
+/// Resolve parent ids to positions and fill `kids`. Parents are looked up by
+/// sample id across the whole file, as pedfile does.
 fn link_relatives(samples: &mut [Sample]) {
-    let by_key: HashMap<(String, String), usize> = samples
-        .iter()
-        .enumerate()
-        .map(|(i, s)| ((s.family_id.clone(), s.id.clone()), i))
-        .collect();
+    let by_id: HashMap<String, usize> = samples.iter().enumerate().map(|(i, s)| (s.id.clone(), i)).collect();
+    for s in samples.iter_mut() {
+        s.dad = None;
+        s.mom = None;
+        s.kids.clear();
+    }
     for i in 0..samples.len() {
-        let fam = samples[i].family_id.clone();
-        let dad_id = samples[i].paternal_id.clone();
-        let mom_id = samples[i].maternal_id.clone();
-        if !is_missing_parent(&dad_id) {
-            if let Some(&d) = by_key.get(&(fam.clone(), dad_id)) {
-                samples[i].dad = Some(d);
-                samples[d].kids.push(i);
-            }
+        if let Some(&d) = by_id.get(&samples[i].paternal_id) {
+            samples[i].dad = Some(d);
+            samples[d].kids.push(i);
         }
-        if !is_missing_parent(&mom_id) {
-            if let Some(&m) = by_key.get(&(fam, mom_id)) {
-                samples[i].mom = Some(m);
-                samples[m].kids.push(i);
-            }
+        if let Some(&m) = by_id.get(&samples[i].maternal_id) {
+            samples[i].mom = Some(m);
+            samples[m].kids.push(i);
         }
     }
 }
 
-/// Keep only pedigree samples present in the VCF, record their column index,
-/// and re-link relatives so indices stay valid.
+/// Keep only pedigree samples present in the VCF, ordered as in the VCF, and
+/// re-link relatives among the kept samples.
 pub fn match_to_vcf(samples: Vec<Sample>, vcf_samples: &[String]) -> Vec<Sample> {
-    let position: HashMap<&str, usize> = vcf_samples
-        .iter()
-        .enumerate()
-        .map(|(i, s)| (s.as_str(), i))
-        .collect();
-    let mut kept: Vec<Sample> = samples
+    let position: HashMap<&str, usize> = vcf_samples.iter().enumerate().map(|(i, s)| (s.as_str(), i)).collect();
+    let mut kept: Vec<(usize, Sample)> = samples
         .into_iter()
-        .filter_map(|mut s| {
-            let idx = *position.get(s.id.as_str())?;
-            s.vcf_index = Some(idx);
-            s.dad = None;
-            s.mom = None;
-            s.kids.clear();
-            Some(s)
-        })
+        .filter_map(|s| position.get(s.id.as_str()).map(|&i| (i, s)))
         .collect();
-    kept.sort_by_key(|s| s.vcf_index);
+    kept.sort_by_key(|(i, _)| *i);
+    let mut kept: Vec<Sample> = kept.into_iter().map(|(_, s)| s).collect();
     link_relatives(&mut kept);
     kept
 }
@@ -146,21 +144,24 @@ pub fn match_to_vcf(samples: Vec<Sample>, vcf_samples: &[String]) -> Vec<Sample>
 pub fn from_vcf_samples(vcf_samples: &[String]) -> Vec<Sample> {
     vcf_samples
         .iter()
-        .enumerate()
-        .map(|(i, id)| Sample {
-            family_id: id.clone(),
+        .map(|id| Sample {
+            family_id: String::new(),
             id: id.clone(),
-            paternal_id: "0".into(),
-            maternal_id: "0".into(),
+            paternal_id: String::new(),
+            maternal_id: String::new(),
             sex: Sex::Unknown,
-            phenotype: "0".into(),
+            phenotype: String::new(),
             affected: false,
-            vcf_index: Some(i),
             dad: None,
             mom: None,
             kids: Vec::new(),
         })
         .collect()
+}
+
+/// Samples whose mother and father are both present: the trios.
+pub fn trio_kids(samples: &[Sample]) -> Vec<usize> {
+    (0..samples.len()).filter(|&i| samples[i].dad.is_some() && samples[i].mom.is_some()).collect()
 }
 
 #[cfg(test)]
@@ -181,19 +182,21 @@ mod tests {
         assert_eq!(s[1].kids, vec![0]);
         assert_eq!(s[2].sex.as_str(), "female");
         assert!(!s[2].affected);
+        assert_eq!(trio_kids(&s), vec![0]);
     }
 
     #[test]
-    fn skips_comments_and_rejects_short_lines() {
+    fn skips_comments_and_rejects_bad_lines() {
         let s = parse_ped_str("#fam id dad mom sex pheno\nf a 0 0 2 1\n").unwrap();
         assert_eq!(s.len(), 1);
         assert!(parse_ped_str("f a 0 0\n").is_err());
+        assert!(parse_ped_str("f a a 0 1 1\n").is_err());
     }
 
     #[test]
     fn matching_drops_samples_missing_from_vcf_and_relinks() {
         let s = parse_ped_str(TRIO).unwrap();
-        // VCF has the kid and mom only, in a different order.
+        // VCF has the mom and kid only, in a different order from the ped.
         let vcf = vec!["HG004".to_string(), "HG002".to_string()];
         let m = match_to_vcf(s, &vcf);
         assert_eq!(m.len(), 2);
@@ -201,6 +204,8 @@ mod tests {
         assert_eq!(m[1].id, "HG002");
         assert_eq!(m[1].mom, Some(0));
         assert_eq!(m[1].dad, None);
+        assert!(m[1].dad_declared());
         assert_eq!(m[0].kids, vec![1]);
+        assert!(trio_kids(&m).is_empty());
     }
 }

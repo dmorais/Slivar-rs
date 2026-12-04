@@ -96,6 +96,8 @@ pub enum Stmt {
 
 #[derive(Debug)]
 pub struct FuncDef {
+    /// Kept for error messages and for the planned Rust-source back end.
+    #[allow(dead_code)]
     pub name: Rc<str>,
     pub n_params: usize,
     pub n_slots: usize,
@@ -130,9 +132,5 @@ impl Globals {
 
     pub fn name(&self, slot: u32) -> &str {
         &self.names[slot as usize]
-    }
-
-    pub fn len(&self) -> usize {
-        self.names.len()
     }
 }

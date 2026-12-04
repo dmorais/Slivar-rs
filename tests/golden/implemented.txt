@@ -1,4 +1,34 @@
 # Golden cases slivar-rs must reproduce exactly. Add a case name here when its
 # feature lands; every case in cases.txt that is not listed here must still be
 # rejected with a "not implemented" error instead of producing output.
+#
+# A name followed by `family-order` is compared after sorting the sample ids
+# inside each --family-expr INFO value. Upstream lists families in the order
+# of its hash table, which is arbitrary; slivar-rs uses pedigree order. The
+# set of samples must still be identical.
+ragged_groups
+error_repeated_name
+many_infos
+sample_expressions
+denovo
+denovo_with_filter
+denovo_with_info_filter
+denovo_with_info_filter_include_all
+aliased_info
+simple_groups
+call_rate_none
+call_rate_all
+js_load
 bug
+family_expr
+functional
+phenotype
+impactful_genic
+impact_order
+format_strings
+fn_trio_all
+fn_family_all
+fn_region
+subset_duo
+info_missing_field
+two_families family-order
