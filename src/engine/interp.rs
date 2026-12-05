@@ -340,11 +340,23 @@ impl Engine {
 
     fn call_native(&mut self, native: Native, args: &[Value], host: &mut dyn Host) -> JsResult<Value> {
         let first = args.first().cloned().unwrap_or(Value::Undefined);
-        if matches!(native, Native::ParseFloat | Native::ParseInt | Native::IsNaN | Native::IsFinite | Native::Number | Native::String) {
+        if matches!(native, Native::ParseFloat | Native::ParseInt | Native::IsNaN | Native::IsFinite | Native::Number | Native::String | Native::Error) {
             coercible(&first)?;
         }
+        if let (Native::ParseInt, Some(radix)) = (native, args.get(1)) {
+            coercible(radix)?;
+        }
         Ok(match native {
+            // Upstream's debug prints the error when its one argument cannot
+            // be turned into text (a sample, INFO), and the expression goes on.
+            Native::Debug if args.len() == 1 && coercible(&first).is_err() => {
+                host.debug("TypeError: cannot string coerce Symbol");
+                Value::Undefined
+            }
             Native::Debug => {
+                for a in args {
+                    coercible(a)?;
+                }
                 let parts: Vec<String> = args.iter().map(Value::to_js_string).collect();
                 host.debug(&parts.join(", "));
                 Value::Undefined
@@ -455,6 +467,7 @@ impl Engine {
     }
 
     fn has_property(&mut self, obj: &Value, key: &Value, host: &mut dyn Host) -> JsResult<bool> {
+        coercible(key)?;
         let name = key.to_js_string();
         match obj {
             Value::Host(h) => Ok(host.has(*h, &name)),
@@ -475,6 +488,7 @@ impl Engine {
             Target::Index(o, k) => {
                 let obj = self.eval(o, env, host)?;
                 let key = self.eval(k, env, host)?;
+                coercible(&key)?;
                 self.get_index(&obj, &key, host)
             }
             Target::PyIndex(o, k) => {
@@ -504,8 +518,9 @@ impl Engine {
             }
             Target::Index(o, k) => {
                 let obj = self.eval(o, env, host)?;
-                let key = self.eval(k, env, host)?.to_js_string();
-                self.set_member(&obj, &key, value)
+                let key = self.eval(k, env, host)?;
+                coercible(&key)?;
+                self.set_member(&obj, &key.to_js_string(), value)
             }
             Target::PyIndex(o, k) => {
                 let obj = self.eval(o, env, host)?;
@@ -543,6 +558,7 @@ impl Engine {
             Expr::Index(o, k) => {
                 let obj = self.eval(o, env, host)?;
                 let key = self.eval(k, env, host)?;
+                coercible(&key)?;
                 self.get_index(&obj, &key, host)?
             }
             Expr::Call(callee, args) => {
@@ -602,7 +618,9 @@ impl Engine {
                 v
             }
             Expr::Update(target, delta, prefix) => {
-                let old = self.read_target(target, env, host)?.to_number();
+                let old = self.read_target(target, env, host)?;
+                coercible(&old)?;
+                let old = old.to_number();
                 let new = old + delta;
                 self.write_target(target, env, host, Value::Num(new))?;
                 Value::Num(if *prefix { new } else { old })
@@ -674,7 +692,8 @@ impl Engine {
             BinOp::Eq | BinOp::Ne
                 if matches!(l, Value::Null | Value::Undefined)
                     || matches!(r, Value::Null | Value::Undefined)
-                    || (matches!(l, Value::Host(_) | Value::Array(_) | Value::Object(_)) && matches!(r, Value::Host(_) | Value::Array(_) | Value::Object(_))) => {}
+                    || (matches!(l, Value::Host(_) | Value::Array(_) | Value::Object(_) | Value::Closure(_) | Value::Native(_) | Value::Regex(_))
+                        && matches!(r, Value::Host(_) | Value::Array(_) | Value::Object(_) | Value::Closure(_) | Value::Native(_) | Value::Regex(_))) => {}
             _ => {
                 coercible(l)?;
                 coercible(r)?;
@@ -838,6 +857,7 @@ impl Engine {
                 let removed: Vec<Value> = a.borrow_mut().splice(start..start + count, args.iter().skip(2).cloned()).collect();
                 Value::array(removed)
             }
+            "sort" if matches!(callback, Value::Undefined) && items.len() > 1 && items.iter().any(|i| coercible(i).is_err()) => return err("TypeError: cannot string coerce Symbol"),
             "sort" => {
                 let mut sorted = items;
                 let mut failure = None;
@@ -1055,11 +1075,22 @@ impl Engine {
             Value::Array(a) => self.array_method(a, name, &args, host),
             Value::Str(s) => self.string_method(s, name, &args, host),
             Value::Regex(re) => match name {
-                "test" => Ok(Value::Bool(re.re.is_match(&arg(0).to_js_string()))),
+                "test" => {
+                    coercible(&arg(0))?;
+                    Ok(Value::Bool(re.re.is_match(&arg(0).to_js_string())))
+                }
                 _ => unsupported(format!("regular expression method '{name}'")),
             },
             Value::Num(n) => match name {
-                "toFixed" => Ok(Value::str(&to_fixed(*n, arg(0).to_number().max(0.0) as usize))),
+                "toFixed" => {
+                    // Upstream's engine accepts 0 to 20 digits.
+                    let digits = arg(0).to_number();
+                    let digits = if digits.is_nan() { 0.0 } else { digits.trunc() };
+                    if !(0.0..=20.0).contains(&digits) {
+                        return err("RangeError: toFixed() digits must be between 0 and 20");
+                    }
+                    Ok(Value::str(&to_fixed(*n, digits as usize)))
+                }
                 "toString" => match args.first() {
                     None | Some(Value::Undefined) => Ok(Value::str(&number_to_string(*n))),
                     Some(radix) => match (radix.to_number() as u32, n.fract() == 0.0 && n.abs() < 9e15) {
@@ -1079,6 +1110,11 @@ impl Engine {
             },
             Value::Native(Native::Number) => {
                 let x = arg(0);
+                if matches!(name, "parseFloat" | "parseInt") {
+                    for a in &args {
+                        coercible(a)?;
+                    }
+                }
                 match (name, &x) {
                     ("isInteger", Value::Num(n)) => Ok(Value::Bool(n.is_finite() && n.fract() == 0.0)),
                     ("isFinite", Value::Num(n)) => Ok(Value::Bool(n.is_finite())),
@@ -1213,7 +1249,7 @@ fn coercible(v: &Value) -> JsResult<()> {
         match v {
             Value::Host(HostObj::Math) => false,
             Value::Host(_) => true,
-            Value::Array(a) if depth < 4 => a.try_borrow().map(|items| items.iter().any(|i| host_inside(i, depth + 1))).unwrap_or(false),
+            Value::Array(a) if depth < 64 => a.try_borrow().map(|items| items.iter().any(|i| host_inside(i, depth + 1))).unwrap_or(false),
             _ => false,
         }
     }

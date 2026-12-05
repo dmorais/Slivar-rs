@@ -584,17 +584,30 @@ impl Lowerer<'_, '_> {
     }
 }
 
-/// True when `source` declares `let`, `const` or a class at its top level
-/// (or cannot be parsed, where assuming so is the safe answer).
-pub fn has_lexical_declaration(source: &str) -> bool {
+/// What the QuickJS engine needs to know about a command-line program.
+pub struct ProgramShape {
+    /// The program is exactly one expression statement.
+    pub single_expression: bool,
+    /// It declares `let`, `const` or a class at its top level.
+    pub lexical: bool,
+}
+
+/// Parse `source` as a program and describe it. When this parser cannot
+/// read it (syntax newer than it knows), the safe answers are given: not a
+/// single expression, and treated as having lexical declarations.
+pub fn program_shape(source: &str) -> ProgramShape {
     let allocator = Allocator::default();
     let ret = Parser::new(&allocator, source, SourceType::script()).parse();
     if ret.fatal_error || ret.diagnostics.has_errors() {
-        return true;
+        return ProgramShape { single_expression: false, lexical: true };
     }
-    ret.program.body.iter().any(|stmt| match stmt {
-        js::Statement::VariableDeclaration(d) => !matches!(d.kind, js::VariableDeclarationKind::Var),
-        js::Statement::ClassDeclaration(_) => true,
-        _ => false,
-    })
+    let body = &ret.program.body;
+    ProgramShape {
+        single_expression: ret.program.directives.is_empty() && body.len() == 1 && matches!(body[0], js::Statement::ExpressionStatement(_)),
+        lexical: body.iter().any(|stmt| match stmt {
+            js::Statement::VariableDeclaration(d) => !matches!(d.kind, js::VariableDeclarationKind::Var),
+            js::Statement::ClassDeclaration(_) => true,
+            _ => false,
+        }),
+    }
 }

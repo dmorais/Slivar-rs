@@ -41,6 +41,107 @@ const STACK_LIMIT: usize = 8 << 20;
 /// left for the next one.
 const MAX_FAILED_JOBS: usize = 1000;
 
+thread_local! {
+    /// Bytes QuickJS holds, its limit, and whether the limit was reached.
+    static USED: Cell<usize> = const { Cell::new(0) };
+    static LIMIT: Cell<usize> = const { Cell::new(usize::MAX) };
+    static TRIPPED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// QuickJS's memory comes from here, so that reaching the limit is seen
+/// whatever the script does with the error. QuickJS's own limit raises an
+/// exception a script can catch, or that frees the memory while unwinding,
+/// and its compiler can crash when an allocation fails. Here the first
+/// allocation past the limit still succeeds, out of a reserve, and sets a
+/// flag; the interrupt handler then stops the script with an error no
+/// `catch` sees, and the run ends. Only a request beyond the reserve (one
+/// huge string or array) is refused.
+struct LimitedAllocator;
+
+fn usable(ptr: *mut u8) -> usize {
+    if ptr.is_null() {
+        return 0;
+    }
+    // SAFETY: `ptr` came from malloc, calloc or realloc below.
+    #[cfg(target_os = "macos")]
+    unsafe {
+        libc::malloc_size(ptr as *const libc::c_void)
+    }
+    #[cfg(not(target_os = "macos"))]
+    unsafe {
+        libc::malloc_usable_size(ptr as *mut libc::c_void)
+    }
+}
+
+/// May `extra` more bytes be handed out? Passing the limit sets the flag.
+fn admit(extra: usize) -> bool {
+    let (used, limit) = (USED.with(Cell::get), LIMIT.with(Cell::get));
+    let wanted = used.saturating_add(extra);
+    if wanted > limit {
+        TRIPPED.with(|t| t.set(true));
+        return wanted <= limit.saturating_add(limit / 4).saturating_add(8 << 20);
+    }
+    true
+}
+
+fn account(before: usize, after: usize) {
+    USED.with(|u| u.set(u.get().saturating_sub(before).saturating_add(after)));
+}
+
+// SAFETY: every pointer returned comes from the C allocator and is released
+// or resized through it; `usable_size` asks the same allocator.
+unsafe impl rquickjs::allocator::Allocator for LimitedAllocator {
+    fn alloc(&mut self, size: usize) -> *mut u8 {
+        if !admit(size) {
+            return std::ptr::null_mut();
+        }
+        let p = unsafe { libc::malloc(size) } as *mut u8;
+        account(0, usable(p));
+        p
+    }
+
+    fn calloc(&mut self, count: usize, size: usize) -> *mut u8 {
+        match count.checked_mul(size) {
+            Some(total) if admit(total) => {
+                let p = unsafe { libc::calloc(count, size) } as *mut u8;
+                account(0, usable(p));
+                p
+            }
+            _ => std::ptr::null_mut(),
+        }
+    }
+
+    unsafe fn dealloc(&mut self, ptr: *mut u8) {
+        if !ptr.is_null() {
+            account(usable(ptr), 0);
+            libc::free(ptr as *mut libc::c_void);
+        }
+    }
+
+    unsafe fn realloc(&mut self, ptr: *mut u8, new_size: usize) -> *mut u8 {
+        if ptr.is_null() {
+            return self.alloc(new_size);
+        }
+        if new_size == 0 {
+            self.dealloc(ptr);
+            return std::ptr::null_mut();
+        }
+        let before = usable(ptr);
+        if new_size > before && !admit(new_size - before) {
+            return std::ptr::null_mut();
+        }
+        let p = libc::realloc(ptr as *mut libc::c_void, new_size) as *mut u8;
+        if !p.is_null() {
+            account(before, usable(p));
+        }
+        p
+    }
+
+    unsafe fn usable_size(ptr: *mut u8) -> usize {
+        usable(ptr)
+    }
+}
+
 /// Forget the JavaScript copies of arrays only the cache still refers to
 /// (the fields of earlier variants). Arrays the host keeps, such as a
 /// sample's `kids`, stay, with any change an expression made to them.
@@ -222,15 +323,22 @@ const BOOTSTRAP: &str = r#"
     delete globalThis.__slivar_debug;
     delete globalThis.__slivar_cbrt;
     delete globalThis.__slivar_dirty;
-    var cache = {}, assigned = {}, nassigned = 0;
-    var own = Object.prototype.hasOwnProperty, proto = Object.prototype;
+    // Everything used later is captured now, and the tables have no
+    // prototype: a functions file that replaces `Proxy` or adds to
+    // `Object.prototype` does not change how slivar's objects behave.
+    var ProxyCtor = Proxy, TypeErrorCtor = TypeError, ErrorCtor = Error, StringFn = String;
+    var create = Object.create, proto = Object.prototype, toPrimitive = Symbol.toPrimitive;
+    function table(names) {
+        var t = create(null);
+        for (var i = 0; i < names.length; i++) { t[names[i]] = true; }
+        return t;
+    }
+    var cache = create(null), assigned = create(null), nassigned = 0;
     // Names every object answers to (toString, hasOwnProperty, ...).
-    var inherited = Object.create(null);
-    Object.getOwnPropertyNames(proto).forEach(function (n) { inherited[n] = true; });
-    var pedigree = { id: 1, sex: 1, affected: 1, phenotype: 1, mom: 1, dad: 1, kids: 1 };
-    var genotype = { alts: 1, hom_ref: 1, het: 1, hom_alt: 1, unknown: 1 };
-    var toPrimitive = Symbol.toPrimitive;
-    function refuse() { throw new TypeError("cannot string coerce Symbol"); }
+    var inherited = table(Object.getOwnPropertyNames(proto));
+    var pedigree = table(['id', 'sex', 'affected', 'phenotype', 'mom', 'dad', 'kids']);
+    var genotype = table(['alts', 'hom_ref', 'het', 'hom_alt', 'unknown']);
+    function refuse() { throw new TypeErrorCtor("cannot string coerce Symbol"); }
     function alts(id) { try { return get(id, 'alts'); } catch (e) { return undefined; } }
     function drop(slot, name) {
         delete slot[name];
@@ -257,43 +365,56 @@ const BOOTSTRAP: &str = r#"
         var p = cache[id];
         if (p === undefined) {
             var sample = id >= 0, plain = id !== -3;
-            p = new Proxy({}, {
+            p = new ProxyCtor({}, {
                 get: function (target, name) {
                     if (typeof name !== 'string') { return name === toPrimitive ? refuse : undefined; }
                     if (nassigned > 0) {
                         var slot = assigned[id];
-                        if (slot !== undefined && own.call(slot, name)) { return slot[name].value; }
+                        if (slot !== undefined && name in slot) { return slot[name].value; }
                     }
                     if (plain && inherited[name] === true && !has(id, name)) { return proto[name]; }
                     return get(id, name);
                 },
                 has: function (target, name) {
                     if (typeof name !== 'string') { return false; }
-                    return (nassigned > 0 && assigned[id] !== undefined && own.call(assigned[id], name)) || has(id, name) || (plain && inherited[name] === true);
+                    return (nassigned > 0 && assigned[id] !== undefined && name in assigned[id]) || has(id, name) || (plain && inherited[name] === true);
                 },
                 set: function (target, name, value) {
                     if (typeof name !== 'string') { return true; }
                     var slot = assigned[id];
-                    if (slot === undefined) { slot = assigned[id] = {}; }
-                    if (!own.call(slot, name) && nassigned++ === 0) { dirty(true); }
-                    var kind = sample && pedigree[name] === 1 ? 0 : sample && genotype[name] === 1 ? 1 : has(id, name) ? 2 : 3;
+                    if (slot === undefined) { slot = assigned[id] = create(null); }
+                    if (!(name in slot) && nassigned++ === 0) { dirty(true); }
+                    var kind = sample && pedigree[name] === true ? 0 : sample && genotype[name] === true ? 1 : has(id, name) ? 2 : 3;
                     slot[name] = { value: value, kind: kind, alts: kind === 1 ? alts(id) : undefined };
                     return true;
                 },
                 deleteProperty: function (target, name) {
                     if (typeof name !== 'string') { return true; }
                     var slot = assigned[id];
-                    if (slot !== undefined && own.call(slot, name)) { drop(slot, name); return true; }
+                    if (slot !== undefined && name in slot) { drop(slot, name); return true; }
                     if (!has(id, name)) { return true; }
-                    throw new Error("deleting a field of a variant, INFO or sample object is not supported");
+                    throw new ErrorCtor("deleting a field of a variant, INFO or sample object is not supported");
                 },
-                ownKeys: function () { throw new Error("listing the fields of a variant, INFO or sample object is not supported"); }
+                ownKeys: function () { throw new ErrorCtor("listing the fields of a variant, INFO or sample object is not supported"); }
             });
             cache[id] = p;
         }
         return p;
     }
-    globalThis.debug = function (x) { debug(String(x)); };
+    // Upstream's debug prints the error when its argument cannot be turned
+    // into text (a sample, INFO), and the expression goes on.
+    globalThis.debug = function (x) {
+        var text;
+        if (arguments.length > 1) {
+            // Several values: joined as the native engine prints them; one that
+            // cannot be turned into text is an error, as upstream.
+            text = StringFn(x);
+            for (var i = 1; i < arguments.length; i++) { text += ", " + StringFn(arguments[i]); }
+        } else {
+            try { text = StringFn(x); } catch (e) { try { text = StringFn(e); } catch (e2) { text = "error"; } }
+        }
+        debug(text);
+    };
     Math.cbrt = function (x) { return cbrt(+x); };
     return { proxy: proxy, sweep: sweep };
 })()
@@ -371,26 +492,23 @@ fn check_syntax(ctx: &Ctx, source: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// True when the error is QuickJS reaching its memory limit: an
-/// `InternalError` saying so, or one with no text at all when not even the
-/// message could be allocated.
-fn out_of_memory(text: &str) -> bool {
-    text.strip_prefix("InternalError:").is_some_and(|rest| matches!(rest.trim(), "" | "out of memory"))
-}
-
 impl Quick {
     pub fn new() -> Result<Self, String> {
-        let runtime = Runtime::new().map_err(|e| e.to_string())?;
         // SLIVAR_QUICKJS_MEMORY_MB changes the limit (large cohorts, tests).
         let memory_limit = match std::env::var("SLIVAR_QUICKJS_MEMORY_MB") {
             Err(_) => MEMORY_LIMIT_MB,
             Ok(v) => match v.trim().parse::<usize>() {
                 Ok(mb) if (16..=1 << 20).contains(&mb) => mb,
-                _ => return Err(format!("SLIVAR_QUICKJS_MEMORY_MB must be a whole number of MiB, 16 or more (got '{v}')")),
+                _ => return Err(format!("SLIVAR_QUICKJS_MEMORY_MB must be a whole number of MiB from 16 to 1048576 (got '{v}')")),
             },
         } << 20;
-        runtime.set_memory_limit(memory_limit);
+        LIMIT.with(|l| l.set(memory_limit));
+        TRIPPED.with(|t| t.set(false));
+        let runtime = Runtime::new_with_alloc(LimitedAllocator).map_err(|e| e.to_string())?;
         runtime.set_max_stack_size(STACK_LIMIT);
+        // Polled by QuickJS in loops and calls: once the memory limit is
+        // reached the script stops, and no `catch` or `finally` runs.
+        runtime.set_interrupt_handler(Some(Box::new(|| TRIPPED.with(Cell::get))));
         let context = Context::full(&runtime).map_err(|e| e.to_string())?;
         DIRTY.with(|d| d.set(false));
         let sweep = context
@@ -421,30 +539,41 @@ impl Quick {
         }
     }
 
+    /// The error that ends the run once the memory limit was reached.
+    fn out_of_memory(&mut self) -> Option<JsError> {
+        if !TRIPPED.with(Cell::get) {
+            return None;
+        }
+        let why = format!("{OOM_PREFIX} (limit {} MiB; SLIVAR_QUICKJS_MEMORY_MB changes it)", self.memory_limit >> 20);
+        self.broken = Some(why.clone());
+        Some(JsError { msg: why, unsupported: true })
+    }
+
     /// Compile a command-line expression (strict mode, as upstream).
     pub fn compile_expression(&mut self, source: &str) -> Result<usize, String> {
         let program = self.context.with(|ctx| {
             check_syntax(&ctx, source).map_err(|e| format!("{e}\nexpression was:'{source}'"))?;
-            // A strict function: `this` is undefined, as upstream. (`arguments`
-            // exists here and not upstream; an arrow function would hide it
-            // but make `this` the global object.)
-            let wrapped = format!("(function(){{\"use strict\";return (\n{source}\n);}})");
-            // A program that starts with `{` starts with a block; inside
-            // `return (...)` it would be read as an object literal.
-            let block_first = source.trim_start().starts_with('{');
-            if let Some(f) = (!block_first).then(|| ctx.eval::<Function, _>(wrapped).ok()).flatten() {
-                return Ok::<_, String>(Program::Function(Persistent::save(&ctx, f)));
+            let shape = super::js::program_shape(source);
+            if shape.single_expression {
+                // A strict function: `this` is undefined, as upstream. (`arguments`
+                // exists here and not upstream; an arrow function would hide it
+                // but make `this` the global object.) Only a program that is one
+                // expression statement may be wrapped: `function f(){} (x)` or
+                // `{} -1 < x` would change meaning inside `return (...)`.
+                let wrapped = format!("(function(){{\"use strict\";return (\n{source}\n);}})");
+                if let Ok(f) = ctx.eval::<Function, _>(wrapped) {
+                    return Ok::<_, String>(Program::Function(Persistent::save(&ctx, f)));
+                }
             }
             // Statements. With `let`, `const` or `class` at the top they go in a
             // block, or the second variant would fail with "redeclaration";
             // without, they run as a plain program so that a function declared
             // here is visible to the other expressions, as upstream.
-            Ok(Program::Statements(if super::js::has_lexical_declaration(source) {
-                format!("\"use strict\";{{\n{source}\n}}")
-            } else {
-                format!("\"use strict\";\n{source}")
-            }))
+            Ok(Program::Statements(if shape.lexical { format!("\"use strict\";{{\n{source}\n}}") } else { format!("\"use strict\";\n{source}") }))
         })?;
+        if let Some(e) = self.out_of_memory() {
+            return Err(e.msg);
+        }
         self.programs.push(program);
         Ok(self.programs.len() - 1)
     }
@@ -461,6 +590,7 @@ impl Quick {
             // samples of another trio or family.
             self.broken = Some(format!("QuickJS could not set `{name}` (out of memory?)"));
         }
+        let _ = self.out_of_memory();
     }
 
     pub fn run(&mut self, id: usize, host: &mut dyn Host) -> JsResult<Value> {
@@ -472,8 +602,8 @@ impl Quick {
         let sweep = if std::mem::take(&mut self.new_variant) && DIRTY.with(Cell::get) { self.sweep.clone() } else { None };
         let result = self.context.with(|ctx| {
             if let Some(sweep) = sweep {
-                if sweep.restore(&ctx).and_then(|f| f.call::<_, ()>(())).catch(&ctx).is_err() {
-                    return Err(("InternalError: out of memory".to_string(), false));
+                if let Err(e) = sweep.restore(&ctx).and_then(|f| f.call::<_, ()>(())).catch(&ctx) {
+                    return Err(format!("could not update the assigned properties: {}", message(&ctx, e)));
                 }
             }
             let result: rquickjs::Result<rquickjs::Value> = match program {
@@ -488,11 +618,7 @@ impl Quick {
             };
             let outcome = match result.catch(&ctx) {
                 Ok(v) => Ok(from_js(&v)),
-                Err(e) => {
-                    let null = matches!(&e, CaughtError::Value(v) if v.is_null());
-                    let text = message(&ctx, e);
-                    Err((text, null))
-                }
+                Err(e) => Err(message(&ctx, e)),
             };
             // Promise reactions and async functions: run what was queued, so
             // that it is freed. Nothing waits for their results; a job that
@@ -504,18 +630,11 @@ impl Quick {
             }
             outcome
         });
-        match result {
-            Ok(v) => Ok(v),
-            Err((text, null)) => {
-                // QuickJS throws null when it cannot even allocate the error.
-                let usage = self._runtime.memory_usage().malloc_size as usize;
-                if out_of_memory(&text) || (null && usage > self.memory_limit / 10 * 9) {
-                    let why = format!("{OOM_PREFIX} (limit {} MiB; SLIVAR_QUICKJS_MEMORY_MB changes it)", self.memory_limit >> 20);
-                    self.broken = Some(why.clone());
-                    return Err(JsError { msg: why, unsupported: true });
-                }
-                Err(JsError::new(text))
-            }
+        // Whatever the script did with it, reaching the limit ends the run:
+        // the result may come from a half-finished evaluation.
+        if let Some(e) = self.out_of_memory() {
+            return Err(e);
         }
+        result.map_err(JsError::new)
     }
 }

@@ -374,3 +374,87 @@ fn quickjs_out_of_memory_is_recognised() {
     assert_eq!(code, 1);
     assert!(stderr.contains("SLIVAR_QUICKJS_MEMORY_MB"), "{stderr}");
 }
+
+/// Findings of the third review.
+#[test]
+fn third_quickjs_review_findings_stay_fixed() {
+    // A program is wrapped as an expression only when it is one expression statement.
+    for (expr, want) in [
+        ("function f(){ return true } (variant.POS > 300)", 4),
+        ("function f(){ return 5 } -variant.POS < -300", 4),
+        ("/* c */ {} -1 < variant.POS - 300", 6),
+        ("variant.POS > 300 // c", 4),
+    ] {
+        for engine in ["native", "quickjs"] {
+            let (_, records, stderr) = expr_run(&["--js-engine", engine, "--info", expr]);
+            assert_eq!(records.lines().count(), want, "{engine} {expr}: {stderr}");
+        }
+    }
+    for engine in ["native", "quickjs"] {
+        // debug() of a slivar object prints the error and the expression goes on.
+        let (_, records, stderr) = expr_run(&["--js-engine", engine, "--trio", "t:debug(kid); true"]);
+        assert!(stderr.contains("\nTypeError: cannot string coerce Symbol"), "{engine}: {stderr}");
+        assert_eq!(records.lines().filter(|l| l.contains("t=kid")).count(), 10, "{engine}");
+        // Converting a slivar object is an error in these places too.
+        for expr in ["t:var x = kid; x++; true", "t:[kid, mom].sort(); true", "t:var o = {}; o[kid] = 1; true", "t:/a/.test(kid) || true", "t:parseInt('1', kid) || true", "t:debug('a', kid); true"] {
+            let (_, records, stderr) = expr_run(&["--js-engine", engine, "--trio", expr]);
+            assert!(stderr.contains("TypeError"), "{engine} {expr}: {stderr}");
+            assert!(!records.contains("t=kid"), "{engine} {expr}");
+        }
+        // And not in these.
+        let (_, records, stderr) = expr_run(&["--js-engine", engine, "--trio", "t:[kid].sort().length == 1 && kid != function(){} && [kid, mom].indexOf(mom) == 1"]);
+        assert_eq!(records.lines().filter(|l| l.contains("t=kid")).count(), 10, "{engine}: {stderr}");
+    }
+    // The native engine takes 0 to 20 digits, as upstream; no panic above that.
+    let (code, out, _) = eval(&["--js-engine", "native", "(1.5).toFixed(1e9)", "(1.5).toFixed(21)", "(1.5).toFixed(-1)", "(1.5).toFixed(20)", "(1.5).toFixed()"]);
+    assert_eq!(code, 0);
+    assert!(out[..3].iter().all(|l| l.starts_with("ERROR: RangeError")), "{out:?}");
+    assert_eq!(&out[3..], ["1.50000000000000000000", "2"]);
+
+    // A functions file that changes built-ins does not change slivar's objects.
+    let dir = std::env::temp_dir().join(format!("slivar-rs-pollute-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let js = dir.join("p.js");
+    fs::write(&js, "Proxy = function (t, h) { return t };\nObject.prototype[0] = 'zero';\nFunction.prototype.call = function () { return false };\nObject.prototype.foo = 1;\n").unwrap();
+    let args = ["--js-engine", "quickjs", "--trio", "t:kid.foo = 2; kid.het && kid.id.length == 3"];
+    let (_, plain, _) = expr_run(&args);
+    let mut polluted_args = vec!["--js", js.to_str().unwrap()];
+    polluted_args.extend(args);
+    let (_, polluted, stderr) = expr_run(&polluted_args);
+    let _ = fs::remove_dir_all(&dir);
+    assert!(plain.contains("t=kid"));
+    assert_eq!(plain, polluted, "{stderr}");
+}
+
+/// Reaching the memory limit ends the run whatever the script does with the
+/// error: caught, hidden by `finally`, freed while unwinding, or raised in a
+/// promise callback. One of these crashed the process before.
+#[test]
+fn quickjs_out_of_memory_cannot_be_swallowed() {
+    let run = |expr: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_slivar-rs"))
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .env("SLIVAR_QUIET", "1")
+            .env("SLIVAR_QUICKJS_MEMORY_MB", "16")
+            .args(["expr", "-v", "tests/data/review/base.vcf", "--js-engine", "quickjs", "--info", expr, "-o", "/dev/null"])
+            .output()
+            .unwrap();
+        (out.status.code(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    for expr in [
+        "if (variant.POS == 300) { var a = []; try { while (true) { a.push(new Array(3000).join('x')) } } catch (e) { } } true",
+        "var b = []; try { while (true) { b.push(new Array(500).join('x')) } } finally { b = null }",
+        "(function () { var c = []; while (true) { c.push(new Array(610).join('x')) } })()",
+        "Promise.resolve().then(function () { var d = []; while (true) { d.push(new Array(999).join('x')) } }); true",
+        "'x'.repeat(1e9).length > 0",
+    ] {
+        let (code, stderr) = run(expr);
+        assert_eq!(code, Some(1), "{expr}: {stderr}");
+        assert!(stderr.contains("ran out of memory"), "{expr}: {stderr}");
+    }
+    // An error that only looks like one is an ordinary error.
+    for expr in ["throw new InternalError('out of memory')", "throw null", "INFO['out of memory'] > 1"] {
+        let (code, stderr) = run(expr);
+        assert_eq!(code, Some(0), "{expr}: {stderr}");
+    }
+}

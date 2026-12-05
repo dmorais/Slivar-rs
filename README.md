@@ -101,7 +101,7 @@ loads this way. The choice is made once per run, for all expressions and
 
 What to know before relying on it:
 
-- It is slower on function-heavy runs: 12.5 s against 7.1 s for the seven
+- It is slower on function-heavy runs: 12.5 s against 7.0 s for the seven
   trio functions in `docs/benchmarks.md`, and 2.5 s against 2.0 s for an
   inline filter. It is still faster than upstream (20.2 s and 8.1 s).
 - The fallback is decided at load time only. A method the native engine
@@ -120,8 +120,10 @@ What to know before relying on it:
   FORMAT field absent from the record, is treated as an invented name. The
   native engine refuses all such assignments.
 - Memory is limited to 1 GiB (`SLIVAR_QUICKJS_MEMORY_MB` changes it) and the
-  JavaScript stack to 8 MiB. Reaching the memory limit stops the run; too
-  deep a recursion is an ordinary per-variant error. As with upstream and
+  JavaScript stack to 8 MiB. Reaching the memory limit stops the run, even
+  if the script catches the error: the limit is enforced where QuickJS
+  obtains its memory, not through an exception. Too deep a recursion is an
+  ordinary per-variant error. As with upstream and
   the native engine, nothing interrupts `while (true) {}`, nor a promise
   callback that keeps scheduling itself.
 - Python functions cannot be combined with `--js-engine quickjs`.
@@ -138,6 +140,8 @@ Differences from upstream on JavaScript upstream accepts:
   engine prints as upstream.
 - A trailing `if` or loop without a value resets the result of a statement
   list (ES2015 completion values), and `const` cannot be reassigned.
+- `toFixed` accepts up to 100 digits; upstream and the native engine stop
+  at 20.
 - Methods newer than upstream's engine exist (`includes`, `find`,
   `padStart`), as do `Map`, `Symbol`, `Promise` and `globalThis`. Promise
   callbacks run after the expression has returned its result.
@@ -455,7 +459,8 @@ supported by any build: htslib is compiled without libcurl.
 lint and tests on pushes to `main` and on pull requests, then the static
 build for x86-64 and arm64 with the tests run against the binary. A tag
 equal to `v` plus the version in `Cargo.toml` also builds and tests on macOS
-(arm64) and attaches the three binaries to a draft release, which stays
+(arm64) and attaches the three binaries to a draft release (any other tag
+starting with `v` fails at the first step), which stays
 private until published by hand. The macOS job runs for tags and manual
 starts only, because macOS minutes are billed at ten times the Linux rate on
 a private repository. The workflow has not run yet: it cannot be tested
