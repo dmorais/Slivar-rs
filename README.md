@@ -4,7 +4,8 @@ A Rust port of [slivar](https://github.com/brentp/slivar) (MIT, Brent Pedersen).
 Goal: the `expr` subcommand first, with user functions written in JavaScript or
 Python compiled to a shared expression tree and evaluated natively.
 
-Status: milestone M5. All six upstream subcommands work:
+Status: milestone M6. All six upstream subcommands work, and filter functions
+can be written in Python as well as JavaScript:
 
 - `expr` evaluates `--info`, `--trio`, `--sample-expr`, `--group-expr` and
   `--family-expr`, loads function files with `--js`, annotates from gnotate
@@ -39,7 +40,14 @@ Checked against upstream slivar 0.3.4:
   the two text entries that hold a version and a date. Upstream reads them
   and produces identical annotations.
 
-Not implemented yet: the Python front end.
+- Python: 335 expressions give the same result as CPython 3.13, apart from
+  46 that are refused or differ on purpose
+  (`tests/python/probes-known-differences.txt`), and 52 `expr` runs written
+  in Python select exactly the variants upstream selects with the equivalent
+  JavaScript (`tests/golden/py-cases.txt`).
+
+Not implemented yet: a fallback JavaScript engine for syntax the native one
+refuses, and a Rust-source back end.
 
 ## Expression language
 
@@ -68,6 +76,84 @@ evaluated: methods the engine lacks (for example `padStart`, `flatMap`,
 `Math.random`), assigning to `INFO`/`variant`/sample attributes, and the
 `index` property of a `match` result. `js/csq.js` uses `new Proxy` and
 therefore does not load; a native `CSQs` built-in is planned.
+
+## Python functions
+
+`--py functions.py` loads functions written in Python, and `--expr-lang py`
+(the default when only `--py` is given) makes the command-line expressions
+Python too:
+
+    slivar-rs expr -v in.vcf.gz --ped trio.ped --py py/slivar-functions.py \
+        --info "INFO.gnomad_af < 0.01 and variant.FILTER == 'PASS'" \
+        --trio "denovo:denovo(kid, mom, dad)" \
+        --family-expr "dom:all(segregating_dominant(s) for s in fam)"
+
+`py/slivar-functions.py` is the Python version of upstream's
+`js/slivar-functions.js`. Python is not run by an interpreter of its own: the
+file is translated once, when it is loaded, into the same internal form as
+JavaScript and evaluated by the same engine, at about the same speed. `--js`
+and `--py` can be given together; the functions of both are visible to each
+other. `slivar-rs eval --py functions.py 'expression' ...` evaluates
+expressions without a VCF, to try a functions file out.
+
+Only the part of Python that converts cleanly is accepted. Anything else is
+refused when the file is loaded, with the line number and a hint, before any
+variant is read.
+
+Accepted:
+
+- `def` with `return`, default values that are constants, type annotations
+  (ignored), nested functions, closures, `lambda`, recursion
+- assignment, including `a, b = b, a`, `x[i] = v`, `d["k"] = v` and `+=` and
+  its relatives
+- `if`/`elif`/`else`, `for` over lists, strings, dictionaries, `range`,
+  `enumerate` and `zip`, `while`, `break`, `continue`, `pass`
+- `and`, `or`, `not`, comparisons including chains (`0.2 < ab < 0.8`), `in`,
+  `not in`, `is None`, `is not None`, and `a if c else b`
+- `+ - * / // % **` with Python's results (`-7 // 2` is -4, `-7 % 3` is 2,
+  division by zero is an error)
+- lists and tuples, indexing with negative positions, slices without a step,
+  list comprehensions, and generator expressions as the argument of `any`,
+  `all`, `sum`, `min`, `max`, `sorted`, `list` or `join`
+- dictionaries with string keys
+- f-strings with `!r`, `!s` and the format types `d`, `f`, `e`, `%`, `s`
+- string methods (`lower`, `upper`, `strip`, `split`, `join`, `replace`,
+  `startswith`, `endswith`, `find`, `count`, `isdigit` and others), list
+  methods (`append`, `extend`, `pop`, `sort`, ...), dictionary methods (`get`,
+  `keys`, `values`, `items`, ...)
+- `len`, `min`, `max`, `abs`, `round`, `sum`, `any`, `all`, `range`,
+  `enumerate`, `zip`, `sorted`, `reversed`, `int`, `float`, `str`, `bool`,
+  `list`, `tuple`, `print` (to stderr)
+- `import math` and `math.log`, `log10`, `log2`, `sqrt`, `exp`, `floor`,
+  `ceil`, `fabs`, `trunc`, `isnan`, `isinf`, `pow`, `pi`, `e`, `inf`, `nan`
+- `raise ValueError("message")` and `assert`, which count as an expression
+  error for that variant
+
+Refused: any other `import`, classes, decorators, `try`/`except`, `with`,
+`match`, `global` and `nonlocal`, `del`, generators and `yield`, `async`,
+`*args` and `**kwargs`, keyword arguments to your own functions, sets,
+dictionary and set comprehensions, slices with a step, bitwise operators, `%`
+and `.format` string formatting, `:=`, `is` with anything but `None`,
+`isinstance` and `type`, `map` and `filter`, integers beyond 2**53.
+
+Where the result differs from CPython, because every number is a 64-bit float
+and tuples are lists:
+
+- A whole number has no decimal point: `str(3.0)` and `f"{6 / 2}"` give `3`,
+  where CPython gives `3.0`. For the same reason `xs[4 / 2]` and `"ab" * 2.0`
+  work here and are errors in CPython.
+- `(1, 2) == [1, 2]` is true, and a tuple prints as a list.
+- A default value is evaluated at each call, so only constants are allowed.
+- Reading a local variable before it is assigned gives `None`, not an error.
+- A list changed while a `for` loop runs over it: the loop sees the list as
+  it was when the loop started.
+- Inside an f-string, quotes must differ from the outer ones (the rule of
+  Python 3.11 and earlier).
+- An expression passes only if its value is `True`. `1`, a non-empty string
+  or a non-empty list do not pass; wrap them in `bool(...)`.
+
+As in Python, comparing `None` with `<` or `>` is an error. A field that can
+be absent needs a test first: `"AF" in INFO and INFO.AF < 0.01`.
 
 ## Known differences from upstream
 

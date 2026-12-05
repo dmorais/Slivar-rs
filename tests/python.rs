@@ -1,0 +1,109 @@
+//! The Python front end against CPython: every probe in tests/python/probes.txt
+//! was evaluated by CPython (scripts/make-py-probes.py wrote probes.expected)
+//! and must give the same result in slivar-rs, except for the probes listed in
+//! probes-known-differences.txt.
+
+use std::collections::HashMap;
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+
+fn repo() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+fn eval(args: &[&str]) -> (i32, Vec<String>, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_slivar-rs")).current_dir(repo()).arg("eval").args(args).output().unwrap();
+    (out.status.code().unwrap_or(-1), String::from_utf8_lossy(&out.stdout).lines().map(String::from).collect(), String::from_utf8_lossy(&out.stderr).into_owned())
+}
+
+enum Known {
+    Unsupported,
+    Differs(String),
+}
+
+#[test]
+fn python_probes_match_cpython() {
+    let dir = repo().join("tests/python");
+    let probes: Vec<String> = fs::read_to_string(dir.join("probes.txt")).unwrap().lines().filter(|l| !l.trim().is_empty() && !l.starts_with('#')).map(String::from).collect();
+    let expected: Vec<String> = fs::read_to_string(dir.join("probes.expected")).unwrap().lines().map(String::from).collect();
+    assert_eq!(probes.len(), expected.len(), "probes.expected is out of date: run scripts/make-py-probes.py");
+    assert!(probes.len() >= 300);
+    let mut known: HashMap<String, Known> = HashMap::new();
+    for line in fs::read_to_string(dir.join("probes-known-differences.txt")).unwrap().lines().filter(|l| !l.starts_with('#') && !l.is_empty()) {
+        let mut cols = line.splitn(3, '\t');
+        let (kind, probe) = (cols.next().unwrap(), cols.next().expect("kind<TAB>probe").to_string());
+        let entry = match kind {
+            "unsupported" => Known::Unsupported,
+            "differs" => Known::Differs(cols.next().expect("differs needs a result").to_string()),
+            other => panic!("unknown kind {other}"),
+        };
+        assert!(probes.contains(&probe), "known difference names no probe: {probe}");
+        known.insert(probe, entry);
+    }
+
+    let (code, got, stderr) = eval(&["--py", "tests/python/functions.py", "-f", "tests/python/probes.txt"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(got.len(), probes.len(), "one result line per probe");
+    let mut failures = Vec::new();
+    for ((probe, want), got) in probes.iter().zip(&expected).zip(&got) {
+        let ok = match known.get(probe) {
+            Some(Known::Unsupported) => got.starts_with("ERROR") && got.contains("not supported"),
+            Some(Known::Differs(result)) => got == result,
+            // An error must be of the same kind; the wording is CPython's own.
+            None if want.starts_with("ERROR") => got.starts_with(want.as_str()),
+            None => got == want,
+        };
+        if !ok {
+            failures.push(format!("{probe}\n   CPython:   {want}\n   slivar-rs: {got}"));
+        }
+    }
+    assert!(failures.is_empty(), "{} of {} probes differ from CPython:\n{}", failures.len(), probes.len(), failures.join("\n"));
+}
+
+/// Anything outside the accepted subset is refused when the file is loaded,
+/// with the line number, before any variant is read.
+#[test]
+fn unsupported_python_is_refused_at_load_time() {
+    let dir = std::env::temp_dir().join(format!("slivar-rs-py-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let cases = [
+        ("import os\n", "line 1", "import"),
+        ("def f(x):\n    return x\n\nclass A:\n    pass\n", "line 4", "classes"),
+        ("def f(x):\n    try:\n        return 1\n    except ValueError:\n        return 2\n", "line 2", "try/except"),
+        ("def f(*args):\n    return args\n", "line 1", "*args"),
+        ("def f(x):\n    with open(x) as fh:\n        return 1\n", "line 2", "with"),
+        ("def gen(xs):\n    for x in xs:\n        yield x\n", "line 3", "yield"),
+        ("def f(x):\n    global y\n    y = x\n", "line 2", "global"),
+        ("def f(x, cache=[]):\n    return cache\n", "line 1", "default value"),
+        ("def f(x):\n    return x.nope()\n", "line 2", ".nope()"),
+        ("def len(x):\n    return 0\n", "line 1", "built-in"),
+        ("x = 2 ** 60 + 12345678901234567890\n", "line 1", "2**53"),
+        ("def f(xs):\n    return {x: 1 for x in xs}\n", "line 2", "dictionary comprehensions"),
+        ("def f(x):\n    return math.sqrt(x)\n", "line 2", "import math"),
+        ("def f(x):\n  if x:\n    return 1\n   return 2\n", "line 4", "syntax error"),
+    ];
+    for (i, (source, line, what)) in cases.iter().enumerate() {
+        let path = dir.join(format!("case{i}.py"));
+        fs::write(&path, source).unwrap();
+        let (code, out, stderr) = eval(&["--py", path.to_str().unwrap(), "1"]);
+        assert_eq!(code, 1, "{source}");
+        assert!(out.is_empty(), "nothing is evaluated after a refused file: {out:?}");
+        assert!(stderr.contains(line) && stderr.contains(what), "source:\n{source}\nmessage: {stderr}");
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// The shipped Python functions are also valid CPython and load in slivar-rs.
+#[test]
+fn shipped_python_functions_load() {
+    let (code, out, stderr) = eval(&["--py", "py/slivar-functions.py", "config['min_GQ']", "len(config)"]);
+    assert_eq!((code, out), (0, vec!["20".to_string(), "5".to_string()]), "{stderr}");
+}
+
+/// JavaScript and Python function files share one set of globals.
+#[test]
+fn javascript_and_python_functions_can_be_mixed() {
+    let (code, out, stderr) = eval(&["--js", "tests/python/mixed.js", "--py", "tests/python/functions.py", "--expr-lang", "py", "fib(10) + double(3) + JS_LIMIT"]);
+    assert_eq!((code, out), (0, vec!["68".to_string()]), "{stderr}");
+}

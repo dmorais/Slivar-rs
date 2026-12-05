@@ -194,7 +194,7 @@ impl Lowerer<'_, '_> {
             Ok(body)
         })();
         self.scopes.pop();
-        Ok(Rc::new(FuncDef { name: Rc::from(name), n_params, n_slots, body: result? }))
+        Ok(Rc::new(FuncDef { name: Rc::from(name), n_params, n_slots, body: result?, arity: None }))
     }
 
     fn function(&mut self, f: &js::Function) -> Res<Rc<FuncDef>> {

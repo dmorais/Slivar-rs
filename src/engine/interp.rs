@@ -91,6 +91,16 @@ impl Engine {
         super::js::parse_program(source, &mut self.globals, true)
     }
 
+    /// Parse a Python expression.
+    pub fn compile_py(&mut self, source: &str) -> Result<Program, String> {
+        super::py::parse_expression(source, &mut self.globals)
+    }
+
+    /// Parse a Python functions file.
+    pub fn compile_py_file(&mut self, source: &str) -> Result<Program, String> {
+        super::py::parse_module(source, &mut self.globals)
+    }
+
     /// Parse a functions file (sloppy mode, as upstream loads them).
     pub fn compile_js_file(&mut self, source: &str) -> Result<Program, String> {
         super::js::parse_program(source, &mut self.globals, false)
@@ -261,6 +271,12 @@ impl Engine {
                 if self.depth >= MAX_DEPTH {
                     return err("RangeError: call stack too deep");
                 }
+                if let Some((required, total)) = c.def.arity {
+                    if args.len() < required || args.len() > total {
+                        let expected = if required == total { format!("{total}") } else { format!("from {required} to {total}") };
+                        return err(format!("TypeError: {}() takes {expected} positional arguments but {} were given", c.def.name, args.len()));
+                    }
+                }
                 let mut slots = args;
                 slots.truncate(c.def.n_params);
                 slots.resize(c.def.n_slots, Value::Undefined);
@@ -416,6 +432,11 @@ impl Engine {
                 let key = self.eval(k, env, host)?;
                 self.get_index(&obj, &key, host)
             }
+            Target::PyIndex(o, k) => {
+                let obj = self.eval(o, env, host)?;
+                let key = self.eval(k, env, host)?;
+                super::pyrt::binary(PyOp::Index, &obj, &key, host)
+            }
         }
     }
 
@@ -440,6 +461,11 @@ impl Engine {
                 let obj = self.eval(o, env, host)?;
                 let key = self.eval(k, env, host)?.to_js_string();
                 self.set_member(&obj, &key, value)
+            }
+            Target::PyIndex(o, k) => {
+                let obj = self.eval(o, env, host)?;
+                let key = self.eval(k, env, host)?;
+                super::pyrt::set_index(&obj, &key, value)
             }
         }
     }
@@ -547,6 +573,47 @@ impl Engine {
                     last = self.eval(i, env, host)?;
                 }
                 last
+            }
+            Expr::PyGlobal(slot) => match self.values.get(*slot as usize) {
+                Some(Some(v)) => v.clone(),
+                _ => return err(format!("NameError: name '{}' is not defined", self.globals.name(*slot))),
+            },
+            Expr::Py(op, operands) => match operands.as_slice() {
+                [a, b] if !matches!(op, PyOp::Call(_) | PyOp::Math(_) | PyOp::Concat) => {
+                    let x = self.eval(a, env, host)?;
+                    let y = self.eval(b, env, host)?;
+                    super::pyrt::binary(*op, &x, &y, host)?
+                }
+                [a] if !matches!(op, PyOp::Call(_) | PyOp::Math(_) | PyOp::Concat) => {
+                    let x = self.eval(a, env, host)?;
+                    super::pyrt::unary(*op, &x)?
+                }
+                _ => {
+                    let values = self.eval_args(operands, env, host)?;
+                    super::pyrt::nary(self, *op, &values, host)?
+                }
+            },
+            Expr::PyAnd(l, r) => {
+                let left = self.eval(l, env, host)?;
+                if super::pyrt::truthy(&left) { self.eval(r, env, host)? } else { left }
+            }
+            Expr::PyOr(l, r) => {
+                let left = self.eval(l, env, host)?;
+                if super::pyrt::truthy(&left) { left } else { self.eval(r, env, host)? }
+            }
+            Expr::PyAttr(o, name) => match self.eval(o, env, host)? {
+                Value::Host(HostObj::Math) => return err(format!("AttributeError: no attribute '{name}'")),
+                Value::Host(h) => host.get(h, name)?,
+                other => return err(format!("AttributeError: '{}' object has no attribute '{name}'", super::pyrt::type_name(&other))),
+            },
+            Expr::PyMethod(o, name, args) => {
+                let obj = self.eval(o, env, host)?;
+                let values = self.eval_args(args, env, host)?;
+                super::pyrt::method(self, &obj, name, &values, host)?
+            }
+            Expr::PyFormat(value, spec) => {
+                let v = self.eval(value, env, host)?;
+                Value::str(&super::pyrt::format_spec(&v, spec)?)
             }
         })
     }

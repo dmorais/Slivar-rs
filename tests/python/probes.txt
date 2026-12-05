@@ -1,0 +1,347 @@
+# Python probes: one expression per line, evaluated by CPython (expected
+# results in probes.expected) and by slivar-rs. Functions and constants come
+# from functions.py.
+# ---- numbers and arithmetic ----
+1 + 2
+7 - 10
+3 * 4.5
+7 / 2
+8 / 2
+7 // 2
+-7 // 2
+7 // -2
+-7 // -2
+7.5 // 2
+-7.5 // 2
+7 % 3
+-7 % 3
+7 % -3
+-7 % -3
+7.5 % 2
+-7.5 % 2
+5 % 5
+0 % 3
+2 ** 10
+2 ** -1
+2 ** 0.5
+(-2) ** 3
+(-8) ** (1 / 3)
+-2 ** 2
+10 ** 15
+10 ** 20
+10 ** 400
+2.0 ** 5000
+0.1 + 0.2
+0.1 + 0.2 == 0.3
+1e-7
+1.5e-5
+0.0001
+0.00001
+123456789.125
+1e16
+1e15
+1.5e300
+1 / 3
+2 / 3
+100 / 3
+1 / 0
+1 // 0
+1 % 0
+1.0 / 0
+0 ** -1
+-0.0
+0.0 * -1
++5
+-(-5)
+- 3 + 2
+1 + 2 * 3
+(1 + 2) * 3
+2 ** 3 ** 2
+-3 ** 2
+7 // 2 * 2 + 7 % 2
+9007199254740992
+9007199254740993
+True + True
+True * 3
+False - 1
+1 == True
+0 == False
+1.0 == 1
+3 == 3.0000000001
+abs(-3), abs(2.5), abs(True)
+round(2.5), round(3.5), round(-2.5), round(0.5), round(1.5)
+round(2.675, 2), round(1.005, 2), round(2.5, 0), round(1234.5678, -2)
+round(1e300), round(-0.4)
+round(3.14159, 3)
+round(float("nan"))
+int(3.9), int(-3.9), int("42"), int(" 7 "), int(True)
+int("3.5")
+int("abc")
+int("1_000")
+float("3.5"), float("1e3"), float(" 2 "), float(5), float("inf") > 1e308
+float("abc")
+float("nan") == float("nan")
+float("nan") != float("nan")
+float("nan") < 1
+bool(float("nan"))
+min(3, 1, 2), max(3, 1, 2)
+min([4, 2, 9]), max([4, 2, 9])
+min("b", "a"), max("apple", "banana")
+min([])
+max([1, "a"])
+min([2, 1.5, True])
+sum([1, 2, 3]), sum([]), sum([0.5, 0.25]), sum([1, 2], 10)
+sum(["a", "b"])
+sum([[1], [2]], [])
+math.sqrt(16), math.floor(2.7), math.ceil(2.1), math.floor(-2.7), math.ceil(-2.1)
+math.log10(1000), math.log2(8), math.log(math.e), math.exp(0)
+math.log(8, 2)
+math.sqrt(-1)
+math.log(0)
+math.fabs(-2), math.trunc(-2.7), math.isnan(float("nan")), math.isinf(1e308 * 10)
+math.pi > 3.14 and math.pi < 3.15
+math.pow(2, 8)
+# ---- comparisons and logic ----
+1 < 2, 2 <= 2, 3 > 4, 4 >= 4, 1 != 2, 1 == 1
+1 < 2 < 3
+1 < 2 > 1
+3 > 2 > 1 > 0
+1 < 3 < 2
+1 == 1 == 1
+0 < 5 <= 5 < 6 != 7
+"a" < "b", "abc" < "abd", "Z" < "a", "" < "a"
+"a" < 1
+1 < "a"
+None < 1
+[1, 2] < [1, 3], [1, 2] < [1, 2, 0], [] < [0]
+[1, "a"] < [1, 2]
+1 == "1"
+"a" == "a", "a" != "b"
+None == None, None == 0, None == False, None != ""
+[1, 2] == [1, 2], [1, 2] == [2, 1], [1, [2, 3]] == [1, [2, 3]]
+{"a": 1} == {"a": 1}, {"a": 1} == {"a": 2}, {"a": 1, "b": 2} == {"b": 2, "a": 1}
+None is None, 1 is not None, None is not None
+True and False, True or False, not True, not False
+1 and 2, 0 and 2, 1 or 2, 0 or 2, 0 or 0, "" or "x", [] or [1], None or 0
+1 and 2 and 3, 1 and 0 and 3, 0 or "" or [] or None
+not 0, not 1, not "", not "a", not [], not [0], not None, not {}, not {"a": 1}, not 0.0
+not not 5
+bool(0), bool(1), bool(""), bool("0"), bool([]), bool([[]]), bool(None), bool({}), bool(0.0), bool(-1)
+1 if True else 2
+"yes" if [] else "no"
+"yes" if [0] else "no"
+1 if 0 else 2 if 0 else 3
+(1 < 2) + (2 < 3)
+True == 1 and False == 0
+1 in [1, 2], 3 in [1, 2], 1.0 in [1], "a" in ["a"], [1] in [[1], [2]]
+3 not in [1, 2], 1 not in [1, 2]
+"ell" in "hello", "" in "abc", "x" not in "abc"
+1 in "abc"
+"a" in {"a": 1}, "b" in {"a": 1}, "b" not in {"a": 1}
+1 in 5
+None in [None]
+# ---- strings ----
+"abc" + "def"
+"ab" * 3, 3 * "ab", "ab" * 0, "ab" * -1
+"ab" * 1.5
+"abc" + 1
+"abc"[0], "abc"[-1], "abc"[1]
+"abc"[3]
+"abc"[-4]
+"abc"[1.0]
+"hello"[1:3], "hello"[:2], "hello"[3:], "hello"[-3:], "hello"[:-1], "hello"[2:1], "hello"[:], "hello"[10:], "hello"[-10:2]
+len("hello"), len(""), len("héllo")
+"Hello".lower(), "Hello".upper()
+"  x y  ".strip(), "  x  ".lstrip(), "  x  ".rstrip(), "xxaxx".strip("x"), "abca".strip("ab")
+"hello".startswith("he"), "hello".startswith("lo"), "hello".endswith("lo"), "hello".startswith(("a", "h")), "hello".endswith(("x", "y"))
+"a,b,c".split(","), "a,b,c".split(",", 1), "a b  c".split(), "  a  b ".split(), "abc".split("x"), "".split(","), "".split()
+"a,b,c".rsplit(",", 1), "a b c".split(maxsplit=1), "a-b-c".split(sep="-")
+"a,b".split("")
+",".join(["a", "b", "c"]), "".join([]), "-".join("abc"), ", ".join(str(x) for x in [1, 2])
+",".join([1, 2])
+"hello".replace("l", "L"), "hello".replace("l", "L", 1), "aaa".replace("a", "b", 0), "abc".replace("", "-")
+"hello".find("l"), "hello".find("z"), "hello".rfind("l"), "hello".index("e"), "hello".count("l"), "aaa".count("aa"), "abc".count("")
+"hello".index("z")
+"123".isdigit(), "12a".isdigit(), "".isdigit(), "abc".isalpha(), "ab1".isalnum(), " \t".isspace(), "ABC".isupper(), "abc".islower(), "Abc".isupper()
+"hello world".capitalize(), "hello world".title(), "HELLO".capitalize()
+"42".zfill(5), "-42".zfill(5), "abc".zfill(2)
+"prefix_rest".removeprefix("prefix_"), "file.txt".removesuffix(".txt"), "abc".removeprefix("x")
+"a\nb\nc".splitlines()
+"chr1".startswith("chr") and "chr1"[3:] == "1"
+"ENSG0001|missense_variant|HIGH".split("|")[1]
+"missense_variant&splice_region_variant".split("&")
+str(1), str(1.5), str(True), str(None), str("a"), str([1, "a"]), str({"a": 1})
+str(0.1 + 0.2), str(1e-7), str(1e16), str(-0.5), str(100)
+str([1.5, None, True, "it's"])
+"it's", 'say "hi"', "tab\there", "back\\slash", "new\nline"
+"x".upper().lower().strip().replace("x", "y")
+"a" "b"
+"abc".foo()
+"abc".append("d")
+(5).lower()
+# ---- f-strings ----
+f"hello"
+f"{1 + 1}"
+f"a{1}b{2}c"
+f"{'x'}{'y'}"
+f"{3.14159:.2f}", f"{3.14159:.0f}", f"{2.5:.0f}", f"{3.5:.0f}", f"{0.000123:.3e}", f"{1234.5:.1e}"
+f"{0.25:.0%}", f"{0.1234:.1%}", f"{1:.2%}"
+f"{42:5d}|{42:<5d}|{42:^5d}|{42:05d}|{-42:05d}|{42:+d}"
+f"{1234567:,}", f"{1234567.891:,.2f}", f"{12:,}"
+f"{'ab':>5}|{'ab':<5}|{'ab':^5}|{'ab':*^6}|{'abcdef':.3}|{'ab':5}"
+f"{1.5}", f"{1e-7}", f"{10}", f"{True}", f"{None}", f"{[1, 2]}", f"{'s'}"
+f"{'s'!r}", f"{1!r}", f"{'s'!s}", f"{[1, 'a']!r}"
+f"{3:.2f}", f"{3:5}", f"{3.75:8.2f}|", f"{-3.75:8.2f}|", f"{3.75:<8.2f}|", f"{3.75:08.2f}"
+f"{'a':d}"
+f"{1.5:d}"
+f"{{literal}} {1}"
+f"{MIN_GQ * 2:>6}"
+f"{NAMES[0]}:{len(NAMES)}"
+f"{1 if True else 2}"
+# ---- lists ----
+[1, 2, 3], [], [[1, 2], [3]], [1, "a", None, True, 2.5]
+(1, 2, 3), (1,), ()
+[1, 2] + [3], [1, 2] * 2, 2 * [0], [1] * 0
+[1, 2] + 3
+[1, 2, 3][0], [1, 2, 3][-1], [1, 2, 3][2]
+[1, 2, 3][3]
+[1, 2, 3][-4]
+[1, 2, 3]["a"]
+[1, 2, 3][1.5]
+[10, 20, 30, 40][1:3], [10, 20, 30, 40][:2], [10, 20, 30, 40][2:], [10, 20, 30, 40][-2:], [10, 20, 30, 40][:-1], [10, 20, 30, 40][5:], [10, 20, 30, 40][::]
+len([1, 2, 3]), len([]), len([[1, 2]])
+len(5)
+len(None)
+sorted([3, 1, 2]), sorted([3, 1, 2], reverse=True), sorted("hello"), sorted([]), sorted([2.5, 1, True])
+sorted(["b", "A", "c"]), sorted(["b", "A", "c"], key=lambda s: s.lower())
+sorted([[2, "b"], [1, "z"], [2, "a"]]), sorted([-3, 1, -2], key=abs), sorted(["ccc", "a", "bb"], key=len)
+sorted([3, "a"])
+sorted([[1, 2], [1]], key=len, reverse=True)
+sorted([1, 3, 2], key=lambda x: -x)
+list(reversed([1, 2, 3])), list(reversed("abc"))
+list("abc"), list([1, 2]), list(), tuple([1, 2]), list(range(3)), list({"a": 1, "b": 2})
+range(5), range(2, 5), range(0, 10, 3), range(5, 0, -1), range(0), range(5, 2), range(10, 0, -3)
+range(0, 5, 0)
+range(2.5)
+list(enumerate(["a", "b"])), list(enumerate(["a", "b"], 1)), list(enumerate("ab", start=5))
+list(zip([1, 2, 3], "ab")), list(zip([1, 2], [3, 4], [5, 6])), list(zip())
+any([0, 0, 1]), any([]), any([0, "", None]), all([1, 2]), all([]), all([1, 0])
+any(x > 2 for x in [1, 2, 3]), all(x > 0 for x in [1, 2, 3]), sum(x * x for x in range(4)), max(len(w) for w in ["a", "bcd"])
+[x * 2 for x in [1, 2, 3]]
+[x for x in range(10) if x % 3 == 0]
+[x for x in range(20) if x % 2 == 0 if x % 3 == 0]
+[(x, y) for x in range(3) for y in range(x)]
+[x + y for x in "ab" for y in "cd"]
+[[j for j in range(i)] for i in range(4)]
+[a + b for a, b in [(1, 2), (3, 4)]]
+[i * v for i, v in enumerate([5, 6, 7])]
+[k for k in {"x": 1, "y": 2}]
+[w.upper() for w in "a b c".split() if w != "b"]
+[x for x in []]
+[x if x > 1 else -x for x in [1, 2, 3]]
+sum([x for x in range(101)])
+len([None] * 5)
+[1, 2, 3].index(2), [1, 2, 2].count(2), [1, 2].copy()
+[1, 2, 3].index(9)
+[1, 2] == [1, 2] and [1, 2] is not None
+[0] * 3 == [0, 0, 0]
+# ---- dictionaries ----
+{"a": 1, "b": 2}, {}, {"nested": {"x": [1, 2]}}
+{"a": 1}["a"]
+{"a": 1}["b"]
+{"a": 1}[0]
+{"a": 1}.get("a"), {"a": 1}.get("b"), {"a": 1}.get("b", 0), {"a": None}.get("a", 5)
+list({"a": 1, "b": 2}.keys()), list({"a": 1, "b": 2}.values()), list({"a": 1, "b": 2}.items())
+len({"a": 1, "b": 2}), len({})
+sorted({"b": 1, "a": 2}), sorted({"b": 1, "a": 2}.items(), key=lambda kv: kv[1])
+[k + str(v) for k, v in {"a": 1, "b": 2}.items()]
+sum({"a": 1, "b": 2}.values())
+max({"a": 1, "b": 5}.values())
+dict(), len(dict())
+str({"a": [1, 2], "b": None})
+LIMITS["gq"], LIMITS.get("nope", -1), "dp" in LIMITS
+# ---- functions ----
+fib(15), fact(10), fact(0), fact(18)
+stats([1, 2, 3, 4]), stats([]), stats([2, 4], 0.5), stats([1.5])
+classify(0.001), classify(0.02), classify(0.5), classify(None), classify(0.01), classify(0.05)
+pairs([1, 2, 3]), pairs("ab"), pairs([])
+counter("a b a c a".split()), counter([])
+first_over([1, 5, 10], 4), first_over([1, 2], 4), first_over([], 0)
+collatz(27), collatz(1)
+skip_and_stop([1, -1, 2, 200, 3])
+make_adder(5)(10), make_scaler(3)(4), apply_twice(make_adder(2), 1), apply_twice(lambda x: x * x, 3)
+swap(1, 2), unpack3((1, (2, 3))), unpack3([1, "ab"])
+unpack3((1, (2,)))
+unpack3((1, (2, 3, 4)))
+unpack3(5)
+no_return(1), bare_return(True), bare_return(False)
+no_return(1) is None
+defaults(1), defaults(1, 5), defaults(1, 5, "y", 0, 2, False)
+defaults()
+defaults(1, 2, 3, 4, 5, 6, 7)
+check_positive(5)
+check_positive(-1)
+checked(4)
+checked(-4)
+build(4), nested_lists(3), shadow(4), local_before_global(), uses_names()
+aug_ops(10), string_build(["a", "b"]), list_extend([1], [2, 3]), recursion_sum([1, 2, 3, 4])
+chained(1, 2, 5), chained(1, 2, 3)
+gq_ok(30, 20, 0.5), gq_ok(30, 20, 0.9), gq_ok(10, 20, 0.5), gq_ok(20, 10, 0.2)
+median([3, 1, 2]), median([4, 1, 3, 2]), median([]), median([5])
+closure_counter(), loop_else_free([1, 2, 3, 4]), loop_else_free([])
+(lambda x, y=2: x * y)(4), (lambda: 7)(), (lambda x: x)(None)
+(lambda x: x)(1, 2)
+[f(3) for f in [make_adder(1), make_adder(2)]]
+sorted([3, 1, 2], key=make_scaler(-1))
+fib
+undefined_function(1)
+undefined_name
+MIN_GQ, NAMES, MIN_GQ + len(NAMES)
+fib("a")
+stats(5)
+# ---- mutation through functions ----
+mutate([1, 2, 3])
+[len(x) for x in [[1], [1, 2]]]
+# ---- deliberately unsupported: slivar-rs must refuse, CPython accepts ----
+{1, 2, 3}
+{x: 1 for x in "ab"}
+{x for x in "ab"}
+[x async for x in y] if False else 0
+(x for x in [1, 2])
+lambda *a: a
+[*[1, 2], 3]
+1 if (y := 5) else 0
+5 & 3
+5 | 3
+5 ^ 3
+~5
+1 << 3
+"%d items" % 5
+"{} items".format(5)
+"abc"[::2]
+"abc"[::-1]
+1 is 1
+isinstance(1, int)
+type(1)
+map(str, [1, 2])
+list(filter(None, [0, 1]))
+set([1, 1])
+{1: "a"}
+{"a": 1, **{"b": 2}}
+dict(a=1)
+sorted([1, 2], None)
+min([1, 2], key=abs)
+max([], default=0)
+b"bytes"
+1j
+...
+divmod(7, 2)
+pow(2, 3)
+ord("a")
+repr("a")
+round
+getattr(1, "real")
+math.sin(0)
+"abc".encode()
+[1, 2].__len__()
+1 .real

@@ -22,6 +22,12 @@ pub struct ExprArgs {
     /// path to javascript functions to expose to expressions
     #[arg(short = 'j', long)]
     pub js: Option<String>,
+    /// path to Python functions to expose to expressions (a subset of Python, run natively)
+    #[arg(long)]
+    pub py: Option<String>,
+    /// language of the expressions given on the command line [default: py with --py alone, otherwise js]
+    #[arg(long = "expr-lang", value_enum)]
+    pub expr_lang: Option<crate::engine::Lang>,
     /// pedigree file with family relations, sex, and affected status
     #[arg(short = 'p', long)]
     pub ped: Option<String>,
@@ -332,6 +338,7 @@ pub fn run(args: &ExprArgs) -> Result<()> {
         impact_order,
     };
     let mut ev = Evaluator::new(samples, groups, gene_fields, config)?;
+    ev.lang = args.expr_lang.unwrap_or(if args.py.is_some() && args.js.is_none() { crate::engine::Lang::Py } else { crate::engine::Lang::Js });
     ev.gnotaters = gnotaters;
 
     let compile_all = |ev: &mut Evaluator, list: &[(String, String)]| -> Result<Vec<NamedExpr>> {
@@ -370,7 +377,11 @@ pub fn run(args: &ExprArgs) -> Result<()> {
 
     if let Some(path) = &args.js {
         let code = std::fs::read_to_string(path).with_context(|| format!("couldn't open functions file: {path}"))?;
-        ev.load_functions(&code)?;
+        ev.load_functions(&code, crate::engine::Lang::Js)?;
+    }
+    if let Some(path) = &args.py {
+        let code = std::fs::read_to_string(path).with_context(|| format!("couldn't open functions file: {path}"))?;
+        ev.load_functions(&code, crate::engine::Lang::Py).with_context(|| format!("in {path}"))?;
     }
 
     let no_report_all = env_set("SLIVAR_NO_REPORT_ALL");

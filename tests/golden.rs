@@ -176,8 +176,19 @@ fn run_case(name: &str, args: &[String]) -> Run {
 
 /// Compare one case with upstream. Returns a description of the first difference.
 fn compare_case(name: &str, args: &[String], family_order: bool) -> Result<(), String> {
+    compare_with(name, name, args, family_order, false)
+}
+
+/// Lines of a VCF from the column header on: the `##` lines quote the
+/// command line and the expression text.
+fn records(vcf: &str) -> String {
+    vcf.lines().filter(|l| !l.starts_with("##")).map(|l| format!("{l}\n")).collect()
+}
+
+/// Run case `run_name` and compare it with the outputs recorded for `name`.
+fn compare_with(run_name: &str, name: &str, args: &[String], family_order: bool, records_only: bool) -> Result<(), String> {
     let expected_dir = repo().join("tests/golden/expected");
-    let run = run_case(name, args);
+    let run = run_case(run_name, args);
     let want_exit: i32 = fs::read_to_string(expected_dir.join(format!("{name}.exit"))).unwrap().trim().parse().unwrap();
     if run.exit != want_exit {
         return Err(format!("exit code {} instead of {want_exit}; stderr:\n{}", run.exit, tail(&run.stderr)));
@@ -198,7 +209,9 @@ fn compare_case(name: &str, args: &[String], family_order: bool) -> Result<(), S
     if vcf_path.exists() && want_exit == 0 {
         let want = read_gz(&vcf_path);
         let Some(got) = run.vcf else { return Err("no VCF written".into()) };
-        if family_order {
+        if records_only {
+            first_difference("VCF records", &records(&want), &records(&got))?;
+        } else if family_order {
             let labels = family_labels(args);
             first_difference("VCF", &sort_family_lists(&want, &labels), &sort_family_lists(&got, &labels))?;
         } else {
@@ -255,6 +268,30 @@ fn implemented_cases_match_upstream() {
     }
     assert_eq!(checked, done.len(), "implemented.txt names a case missing from cases.txt");
     assert!(failures.is_empty(), "{} of {checked} golden cases differ from upstream:\n\n{}", failures.len(), failures.join("\n\n"));
+}
+
+/// Python expressions and the Python functions file must select exactly the
+/// variants the equivalent JavaScript selects in upstream slivar.
+#[test]
+fn python_cases_match_the_javascript_cases() {
+    let text = fs::read_to_string(repo().join("tests/golden/py-cases.txt")).unwrap();
+    let mut failures = Vec::new();
+    let mut checked = 0;
+    for line in text.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()) {
+        let mut parts = line.splitn(3, '|');
+        let (spec, js_case, args) = (parts.next().unwrap(), parts.next().expect("name|js case|args"), parts.next().expect("name|js case|args"));
+        let (name, envs) = spec.split_once('@').unwrap_or((spec, ""));
+        let envs: Vec<(String, String)> = envs.split(',').filter(|e| !e.is_empty()).map(|e| e.split_once('=').map(|(k, v)| (k.to_string(), v.to_string())).expect("VAR=value")).collect();
+        CASE_ENV.with(|m| m.borrow_mut().insert(name.to_string(), envs));
+        let args = shlex::split(args).expect("bad quoting in case");
+        assert!(args.iter().any(|a| a == "--py" || a == "--expr-lang"), "{name} does not use Python");
+        if let Err(msg) = compare_with(name, js_case, &args, false, true) {
+            failures.push(format!("case {name} (JavaScript case {js_case}): {msg}"));
+        }
+        checked += 1;
+    }
+    assert!(checked >= 50, "only {checked} Python cases found");
+    assert!(failures.is_empty(), "{} of {checked} Python cases differ:\n\n{}", failures.len(), failures.join("\n\n"));
 }
 
 #[test]

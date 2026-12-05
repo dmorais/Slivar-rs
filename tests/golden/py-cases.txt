@@ -1,0 +1,56 @@
+# Python cases: name|JavaScript case with the same meaning|arguments.
+# Each must give the records, summary and exit code recorded from upstream
+# slivar for the JavaScript case (header lines quote the expression text and
+# are not compared).
+py_many_infos|many_infos|--info "'AF_popmax' in INFO and INFO.AF_popmax >= 0.9" --expr-lang py --pass-only -v tests/data/h1000.vcf.gz
+py_sample_expressions|sample_expressions|-v tests/data/ashk-trio.vcf.gz --expr-lang py --pass-only --sample-expr "high_depth:sample.DP > 800" --ped tests/data/ashk-trio.ped
+py_ragged_groups|ragged_groups|--alias tests/data/ragged.group -v tests/data/ashk-trio.vcf.gz --expr-lang py --group-expr "missing_dad:dad.DP is not None and dad.DP > 100" --group-expr "ok_mom:mom.DP is not None and mom.DP > 100"
+py_denovo|denovo|-v tests/data/ashk-trio.vcf.gz --py py/slivar-functions.py --pass-only --trio "denovo:kid.het and mom.hom_ref and dad.hom_ref and (mom.AD[1] + dad.AD[1]) < 2 and kid.GQ > 10 and mom.GQ > 10 and dad.GQ > 10 and kid.DP > 10 and mom.DP > 10 and dad.DP > 10" --ped tests/data/ashk-trio.ped
+py_denovo_with_filter|denovo_with_filter|--py py/slivar-functions.py -v tests/data/ashk-trio.vcf.gz --pass-only --trio "denovo:variant.FILTER == 'PASS' and kid.alts == 1 and mom.alts == 0 and dad.alts == 0 and (mom.AD[1] + dad.AD[1]) < 2 and kid.GQ > 10 and mom.GQ > 10 and dad.GQ > 10 and kid.DP > 10 and mom.DP > 10 and dad.DP > 10" --ped tests/data/ashk-trio.ped
+py_denovo_chained|denovo_with_filter|--expr-lang py -v tests/data/ashk-trio.vcf.gz --pass-only --trio "denovo:variant.FILTER == 'PASS' and kid.alts == 1 and mom.alts == dad.alts == 0 and sum([mom.AD[1], dad.AD[1]]) < 2 and all(s.GQ > 10 and s.DP > 10 for s in [kid, mom, dad])" --ped tests/data/ashk-trio.ped
+py_denovo_with_info_filter|denovo_with_info_filter|--expr-lang py --pass-only -v tests/data/ashk-trio.vcf.gz --info "variant.FILTER == 'PASS'" --trio "denovo:kid.alts == 1 and mom.alts == 0 and dad.alts == 0 and (mom.AD[1] + dad.AD[1]) < 2 and kid.GQ > 10 and mom.GQ > 10 and dad.GQ > 10 and kid.DP > 10 and mom.DP > 10 and dad.DP > 10" --ped tests/data/ashk-trio.ped
+py_denovo_include_all|denovo_with_info_filter_include_all|--expr-lang py -v tests/data/ashk-trio.vcf.gz --info "variant.FILTER == 'PASS'" --trio "denovo:kid.alts == 1 and mom.alts == 0 and dad.alts == 0 and (mom.AD[1] + dad.AD[1]) < 2 and kid.GQ > 10 and mom.GQ > 10 and dad.GQ > 10 and kid.DP > 10 and mom.DP > 10 and dad.DP > 10" --ped tests/data/ashk-trio.ped
+py_aliased_info|aliased_info|--expr-lang py -v tests/data/ashk-trio.vcf.gz --info "variant.FILTER == 'PASS' and variant.INFO.DP > 10" --pass-only --trio "denovo:kid.alts == 1 and mom.alts == 0 and dad.alts == 0" --ped tests/data/ashk-trio.ped
+py_simple_groups|simple_groups|--expr-lang py --pass-only -v tests/data/ashk-trio.vcf.gz -a tests/data/trio.group --group-expr "denovo:variant.FILTER == 'PASS' and kid.alts == 1 and mom.alts == 0 and dad.alts == 0 and (mom.AD[1] + dad.AD[1]) < 2 and kid.GQ > 10 and mom.GQ > 10 and dad.GQ > 10 and kid.DP > 10 and mom.DP > 10 and dad.DP > 10"
+py_call_rate_none|call_rate_none|--expr-lang py --info "variant.call_rate < 0" -v tests/data/ashk-trio.vcf.gz
+py_call_rate_all|call_rate_all|--expr-lang py --info "variant.call_rate > -1" -v tests/data/ashk-trio.vcf.gz
+py_load|js_load|--py tests/data/test-functions.py --info "call_rate(variant)" -v tests/data/ashk-trio.vcf.gz
+py_family_expr|family_expr|--expr-lang py --pass-only -p tests/data/ashk-trio.ped -v tests/data/ashk-trio.vcf.gz --trio "dn:mom.hom_ref and kid.het and dad.hom_ref" --family-expr 'dnf:all(s.het == s.affected and s.hom_ref == (not s.affected) for s in fam)'
+py_functional|functional|--expr-lang py --pass-only -p tests/data/ashk-trio.ped -v tests/data/ashk-trio.vcf.gz --trio "dn:INFO.impactful and mom.hom_ref and kid.het and dad.hom_ref" --family-expr 'dnf:INFO.impactful and all([s.het == s.affected and s.hom_ref == (not s.affected) for s in fam])'
+py_phenotype|phenotype|--expr-lang py --pass-only -p tests/data/ashk-trio.ped -v tests/data/ashk-trio.vcf.gz --trio "dn:INFO.impactful and mom.hom_ref and kid.het and dad.hom_ref" --family-expr 'dnf:INFO.impactful and all(s.het == (s.phenotype == "2") and s.hom_ref == (s.phenotype != "2") for s in fam)'
+py_impactful_genic|impactful_genic|--expr-lang py --pass-only -p tests/data/ashk-trio.ped -v tests/data/ashk-trio.vcf.gz --trio "imp:INFO.impactful" --trio "gen:INFO.genic"
+py_impact_order|impact_order|--expr-lang py --info "INFO.highest_impact_order == ImpactOrder.missense" --trio "kh:kid.het" -v tests/data/ashk-trio.vcf.gz -p tests/data/ashk-trio.ped --pass-only
+py_format_strings|format_strings|--expr-lang py --pass-only --sample-expr 'pid:"PID" in sample and sample.PID == "866319_G_A"' -v tests/data/ashk-trio.vcf.gz --ped tests/data/ashk-trio.ped
+py_fn_trio_all|fn_trio_all|--pass-only -v tests/data/ashk-trio.vcf.gz --ped tests/data/ashk-trio.ped --py py/slivar-functions.py --trio "denovo:denovo(kid, mom, dad)" --trio "x_denovo:x_denovo(kid, mom, dad)" --trio "recessive:recessive(kid, mom, dad)" --trio "x_recessive:x_recessive(kid, mom, dad)" --trio "upd:uniparent_disomy(kid, mom, dad)" --trio "comphet_side:comphet_side(kid, mom, dad)" --trio "fake_auto_dom:fake_auto_dom(kid, mom, dad)"
+py_fn_family_all|fn_family_all|--pass-only -v tests/data/ashk-trio.vcf.gz --ped tests/data/ashk-trio.ped --py py/slivar-functions.py --family-expr "seg_dom:all(segregating_dominant(s) for s in fam)" --family-expr "seg_rec:all(segregating_recessive(s) for s in fam)" --family-expr "seg_dn:all([segregating_denovo(s) for s in fam])" --family-expr "leaf:all(affected_het_leaf(s) for s in fam)"
+py_fn_region|fn_region|--expr-lang py --pass-only -v tests/data/ashk-trio.vcf.gz --ped tests/data/ashk-trio.ped --region 1:1-2000000 --skip-non-variable --trio "het:kid.het and 0.25 < kid.AB < 0.75"
+py_subset_duo|subset_duo|--expr-lang py --pass-only -v tests/data/ashk-trio.vcf.gz --ped tests/data/duo-missing-dad.ped --sample-expr "hasmom:'mom' in sample" --sample-expr "haskids:'kids' in sample" --sample-expr "het:sample.het and 0.2 < sample.AB < 0.8" --trio "t:kid.het"
+py_info_missing_field|info_missing_field|--expr-lang py --info "INFO.NOT_A_FIELD > 1" -v tests/data/bug.vcf
+py_rv_first_sample_missing|rv_first_sample_missing|--expr-lang py -v tests/data/review/base.vcf --ped tests/data/review/base.ped --sample-expr "gq:sample.GQ >= 20" --sample-expr "dp:sample.DP > 5"
+py_rv_ploidy_trio|rv_ploidy_trio|--expr-lang py -v tests/data/review/ploidy.vcf --ped tests/data/review/base.ped --trio "dn:kid.het and dad.hom_ref" --trio "x:kid.hom_alt or kid.alts==1"
+py_rv_ploidy_sample|rv_ploidy_sample|--expr-lang py -v tests/data/review/ploidy.vcf --ped tests/data/review/base.ped --sample-expr "het:sample.het" --sample-expr "homalt:sample.hom_alt" --sample-expr "unk:sample.unknown" --sample-expr "gt0:sample.GT[0] == 1" --sample-expr "gtlen:len(sample.GT) == 2" --sample-expr "pad:sample.GT[1] < -1000"
+py_rv_ploidy_counts|rv_ploidy_counts|--expr-lang py -v tests/data/review/ploidy.vcf --info "variant.num_het == 2"
+py_rv_info_ac_index|rv_info_ac_index|--expr-lang py -v tests/data/ashk-trio.vcf.gz --info "INFO.AC[0] == 1"
+py_rv_info_af_index|rv_info_af_index|--expr-lang py -v tests/data/ashk-trio.vcf.gz --info "INFO.AF[0] < 0.2"
+py_rv_info_af_negative_index|rv_info_af_index|--expr-lang py -v tests/data/ashk-trio.vcf.gz --info "INFO.AF[-1] < 0.2 or len(INFO.AF) > 1 and INFO.AF[0] < 0.2"
+py_rv_info_ac_length|rv_info_ac_length|--expr-lang py -v tests/data/ashk-trio.vcf.gz --info "len(INFO.AC) == 1"
+py_rv_kids_order|rv_kids_order|--expr-lang py -v tests/data/review/base2.vcf --ped tests/data/review/ord.ped --sample-expr "k0:'kids' in sample and len(sample.kids) > 0 and sample.kids[0].id == 'kid'" --sample-expr "k1:'kids' in sample and len(sample.kids) > 1 and sample.kids[1].het"
+py_rv_if_expression|rv_if_statement|--expr-lang py --pass-only -v tests/data/ashk-trio.vcf.gz --ped tests/data/ashk-trio.ped --trio "a:(mom.hom_ref and dad.hom_ref) if kid.het else False"
+py_rv_leading_minus|rv_leading_minus|--expr-lang py -v tests/data/review/one.vcf --info "-INFO.DP == -30"
+py_rv_qual_lt|rv_qual_lt|--expr-lang py -v tests/data/review/base2.vcf --info "variant.QUAL < 30"
+py_rv_qual_nan|rv_qual_nan|--expr-lang py -v tests/data/review/base2.vcf --info "variant.QUAL != variant.QUAL"
+py_rv_qual_isnan|rv_qual_nan|--expr-lang py -v tests/data/review/base2.vcf --info "math.isnan(variant.QUAL)"
+py_two_families|rv3_report_all|--expr-lang py --pass-only -v tests/data/ashk-trio.vcf.gz --ped tests/data/two-families.ped --family-expr "allhet:all(s.het and s.GQ >= 99 for s in fam)"
+py_gn_multi_info|gn_multi_info|--expr-lang py -g tests/data/gnotate/upstream-multi.zip -v tests/data/gnotate/query.vcf --info "INFO.gno_af > 0.2 and 'gno_af_filter' not in INFO and INFO.gno_nh >= 0"
+py_gn_multi_info_missing|gn_multi_info_missing|--expr-lang py -g tests/data/gnotate/upstream-multi.zip -v tests/data/gnotate/query.vcf --info "INFO.gno_af == -1"
+py_gn_trio|gn_trio|--expr-lang py --pass-only -g tests/data/gnotate/upstream-ashk.zip -g tests/data/gnotate/upstream-two-vcfs.zip -v tests/data/ashk-trio.vcf.gz --ped tests/data/ashk-trio.ped --info "INFO.ash_af < 0.3 and INFO.ash_dp > 100" --trio "rare_het:kid.het and INFO.exac == -1"
+py_gn_region|gn_region|--expr-lang py -g tests/data/gnotate/upstream-ashk.zip -v tests/data/ashk-trio.vcf.gz --ped tests/data/ashk-trio.ped --region 2:1-5000000 --trio "h:kid.het and INFO.ash_af == INFO.AF[0]"
+py_rv3_flag_true|rv3_flag_true|--expr-lang py -g tests/data/gnotate/upstream-filtered.zip -v tests/data/review/q_plain.vcf --info "INFO.gno_af_filter"
+py_rv3_flag_negated|rv3_flag_negated|--expr-lang py -g tests/data/gnotate/upstream-filtered.zip -v tests/data/review/q_plain.vcf --info "not INFO.gno_af_filter and INFO.gno_af > 0"
+py_rv3_sv_stop|rv3_sv_stop|--expr-lang py -v tests/data/review/sv45.vcf --info "variant.stop - variant.start > 20"
+py_rv3_sv_exclude|rv3_sv_exclude|--expr-lang py -v tests/data/review/exclude-query.vcf -x tests/data/review/exclude-sv.bed --info "True"
+py_rv3_format_strings@SLIVAR_FORMAT_STRINGS=1|rv3_format_strings|--expr-lang py -v tests/data/review/fs.vcf --ped tests/data/review/fs.ped --trio "a:kid.FT == 'PASS' and kid.PL[2] > 10 and kid.AD[1] > 2" --sample-expr "s:sample.FT == 'PASS' and sample.AD[0] >= 0"
+py_rv3_non_strict@SLIVAR_NO_ATTRIBUTE_CHECKING=1|rv3_non_strict|--expr-lang py -v tests/data/ashk-trio.vcf.gz --ped tests/data/ashk-trio.ped --pass-only --trio "m:kid.NOPE is None and kid.het and INFO.NOT_THERE is None"
+py_rv3_strict_same_expr|rv3_strict_same_expr|--expr-lang py -v tests/data/review/base2.vcf --ped tests/data/review/base.ped --trio "m:kid.NOPE is None and kid.het"
+py_error_repeated_name|error_repeated_name|--expr-lang py -v tests/data/ashk-trio.vcf.gz --sample-expr "high_depth:sample.DP > 800" --trio "high_depth:kid.DP > 800" --ped tests/data/ashk-trio.ped
+py_rv_array_any|rv_info_ac_index|--expr-lang py -v tests/data/ashk-trio.vcf.gz --info "any(c == 1 for c in INFO.AC[:1]) and [c for c in INFO.AC][0] == 1"

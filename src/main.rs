@@ -4,6 +4,7 @@ mod comphet;
 mod ddc;
 mod duodel;
 mod engine;
+mod eval_cmd;
 mod evaluator;
 mod expr_cmd;
 mod gnotate;
@@ -44,6 +45,8 @@ enum Command {
     /// data-driven cutoffs using mendelian violations and transmissions
     #[command(arg_required_else_help = true)]
     Ddc(ddc::DdcArgs),
+    /// evaluate expressions without a VCF, to try out a functions file
+    Eval(eval_cmd::EvalArgs),
 }
 
 /// Stack for the thread that evaluates expressions. User functions may
@@ -83,6 +86,7 @@ fn main() {
             Command::Tsv(args) => tsv::run(&args),
             Command::DuoDel(args) => duodel::run(&args),
             Command::Ddc(args) => ddc::run(&args),
+            Command::Eval(args) => eval_cmd::run(&args),
         })
         .expect("failed to start worker thread");
     let result = match worker.join() {

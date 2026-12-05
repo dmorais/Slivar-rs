@@ -1,0 +1,335 @@
+3
+-3
+13.5
+3.5
+4
+3
+-4
+-4
+3
+3
+-4
+1
+2
+-2
+-1
+1.5
+0.5
+0
+0
+1024
+0.5
+1.4142135623730951
+-8
+ERROR: TypeError
+-4
+1000000000000000
+1e+20
+ERROR: OverflowError
+ERROR: OverflowError
+0.30000000000000004
+False
+1e-07
+1.5e-05
+0.0001
+1e-05
+123456789.125
+1e+16
+1000000000000000
+1.5e+300
+0.3333333333333333
+0.6666666666666666
+33.333333333333336
+ERROR: ZeroDivisionError
+ERROR: ZeroDivisionError
+ERROR: ZeroDivisionError
+ERROR: ZeroDivisionError
+ERROR: ZeroDivisionError
+0
+0
+5
+5
+-1
+7
+9
+512
+-9
+7
+9007199254740992
+9007199254740993
+2
+3
+-1
+True
+True
+True
+False
+[3, 2.5, 1]
+[2, 4, -2, 0, 2]
+[2.67, 1, 2, 1200]
+[1e+300, 0]
+3.142
+ERROR: ValueError
+[3, -3, 42, 7, 1]
+ERROR: ValueError
+ERROR: ValueError
+1000
+[3.5, 1000, 2, 5, True]
+ERROR: ValueError
+False
+True
+False
+True
+[1, 3]
+[2, 9]
+['a', 'banana']
+ERROR: ValueError
+ERROR: TypeError
+True
+[6, 0, 0.75, 13]
+ERROR: TypeError
+[1, 2]
+[4, 2, 3, -3, -2]
+[3, 3, 1, 1]
+3
+ERROR: ValueError
+ERROR: ValueError
+[2, -2, True, True]
+True
+256
+[True, True, False, True, True, True]
+True
+True
+True
+False
+True
+True
+[True, True, True, True]
+ERROR: TypeError
+ERROR: TypeError
+ERROR: TypeError
+[True, True, True]
+ERROR: TypeError
+False
+[True, True]
+[True, False, False, True]
+[True, False, True]
+[True, False, True]
+[True, True, False]
+[False, True, False, True]
+[2, 0, 1, 2, 0, 'x', [1], 0]
+[3, 0, None]
+[True, False, True, False, True, False, True, True, False, True]
+True
+[False, True, False, True, False, True, False, False, False, True]
+1
+'no'
+'yes'
+3
+2
+True
+[True, False, True, True, True]
+[True, False]
+[True, True, True]
+ERROR: TypeError
+[True, False, True]
+ERROR: TypeError
+True
+'abcdef'
+['ababab', 'ababab', '', '']
+ERROR: TypeError
+ERROR: TypeError
+['a', 'c', 'b']
+ERROR: IndexError
+ERROR: IndexError
+ERROR: TypeError
+['el', 'he', 'lo', 'llo', 'hell', '', 'hello', '', 'he']
+[5, 0, 5]
+['hello', 'HELLO']
+['x y', 'x  ', '  x', 'a', 'c']
+[True, False, True, True, False]
+[['a', 'b', 'c'], ['a', 'b,c'], ['a', 'b', 'c'], ['a', 'b'], ['abc'], [''], []]
+[['a,b', 'c'], ['a', 'b c'], ['a', 'b', 'c']]
+ERROR: ValueError
+['a,b,c', '', 'a-b-c', '1, 2']
+ERROR: TypeError
+['heLLo', 'heLlo', 'aaa', '-a-b-c-']
+[2, -1, 3, 1, 2, 1, 4]
+ERROR: ValueError
+[True, False, False, True, True, True, True, True, False]
+['Hello world', 'Hello World', 'Hello']
+['00042', '-0042', 'abc']
+['rest', 'file', 'abc']
+['a', 'b', 'c']
+True
+'missense_variant'
+['missense_variant', 'splice_region_variant']
+['1', '1.5', 'True', 'None', 'a', "[1, 'a']", "{'a': 1}"]
+['0.30000000000000004', '1e-07', '1e+16', '-0.5', '100']
+'[1.5, None, True, "it\'s"]'
+["it's", 'say "hi"', 'tab\there', 'back\\slash', 'new\nline']
+'y'
+'ab'
+ERROR: AttributeError
+ERROR: AttributeError
+ERROR: AttributeError
+'hello'
+'2'
+'a1b2c'
+'xy'
+['3.14', '3', '2', '4', '1.230e-04', '1.2e+03']
+['25%', '12.3%', '100.00%']
+'   42|42   | 42  |00042|-0042|+42'
+['1,234,567', '1,234,567.89', '12']
+'   ab|ab   | ab  |**ab**|abc|ab   '
+['1.5', '1e-07', '10', 'True', 'None', '[1, 2]', 's']
+["'s'", '1', 's', "[1, 'a']"]
+['3.00', '    3', '    3.75|', '   -3.75|', '3.75    |', '00003.75']
+ERROR: ValueError
+ERROR: ValueError
+'{literal} 1'
+'    40'
+'HG002:3'
+'1'
+[[1, 2, 3], [], [[1, 2], [3]], [1, 'a', None, True, 2.5]]
+[[1, 2, 3], [1], []]
+[[1, 2, 3], [1, 2, 1, 2], [0, 0], []]
+ERROR: TypeError
+[1, 3, 3]
+ERROR: IndexError
+ERROR: IndexError
+ERROR: TypeError
+ERROR: TypeError
+[[20, 30], [10, 20], [30, 40], [30, 40], [10, 20, 30], [], [10, 20, 30, 40]]
+[3, 0, 1]
+ERROR: TypeError
+ERROR: TypeError
+[[1, 2, 3], [3, 2, 1], ['e', 'h', 'l', 'l', 'o'], [], [1, True, 2.5]]
+[['A', 'b', 'c'], ['A', 'b', 'c']]
+[[[1, 'z'], [2, 'a'], [2, 'b']], [1, -2, -3], ['a', 'bb', 'ccc']]
+ERROR: TypeError
+[[1, 2], [1]]
+[3, 2, 1]
+[[3, 2, 1], ['c', 'b', 'a']]
+[['a', 'b', 'c'], [1, 2], [], [1, 2], [0, 1, 2], ['a', 'b']]
+[[0, 1, 2, 3, 4], [2, 3, 4], [0, 3, 6, 9], [5, 4, 3, 2, 1], [], [], [10, 7, 4, 1]]
+ERROR: ValueError
+ERROR: TypeError
+[[[0, 'a'], [1, 'b']], [[1, 'a'], [2, 'b']], [[5, 'a'], [6, 'b']]]
+[[[1, 'a'], [2, 'b']], [[1, 3, 5], [2, 4, 6]], []]
+[True, False, False, True, True, False]
+[True, True, 14, 3]
+[2, 4, 6]
+[0, 3, 6, 9]
+[0, 6, 12, 18]
+[[1, 0], [2, 0], [2, 1]]
+['ac', 'ad', 'bc', 'bd']
+[[], [0], [0, 1], [0, 1, 2]]
+[3, 7]
+[0, 6, 14]
+['x', 'y']
+['A', 'C']
+[]
+[-1, 2, 3]
+5050
+5
+[1, 2, [1, 2]]
+ERROR: ValueError
+True
+True
+[{'a': 1, 'b': 2}, {}, {'nested': {'x': [1, 2]}}]
+1
+ERROR: KeyError
+ERROR: KeyError
+[1, None, 0, None]
+[['a', 'b'], [1, 2], [['a', 1], ['b', 2]]]
+[2, 0]
+[['a', 'b'], [['b', 1], ['a', 2]]]
+['a1', 'b2']
+3
+5
+[{}, 0]
+"{'a': [1, 2], 'b': None}"
+[20, -1, True]
+[610, 3628800, 1, 6402373705728000]
+[{'n': 4, 'sum': 10, 'mean': 2.5}, {'n': 0, 'sum': 0, 'mean': None}, {'n': 2, 'sum': 3, 'mean': 1.5}, {'n': 1, 'sum': 1.5, 'mean': 1.5}]
+['rare', 'low', 'common', 'missing', 'low', 'common']
+[[[1, 2], [1, 3], [2, 3]], [['a', 'b']], []]
+[{'a': 3, 'b': 1, 'c': 1}, {}]
+[5, None, None]
+[111, 0]
+[1, 2]
+[15, 12, 5, 81]
+ERROR: TypeError
+ERROR: ValueError
+ERROR: ValueError
+ERROR: TypeError
+[None, None, 1]
+True
+[[1, 2, 'x', None, -1.5, True], [1, 5, 'x', None, -1.5, True], [1, 5, 'y', 0, 2, False]]
+ERROR: TypeError
+ERROR: TypeError
+5
+ERROR: ValueError
+2
+ERROR: AssertionError
+[{'k0': 5, 'k1': 1, 'k2': 4, 'k3': 9}, [[0, 0, 0], [0, 11, 2], [0, 2, 4]], 3, 40, ['hg002', 'hg004']]
+[9, 'A-B', [3, 3], 10]
+[True, False]
+[True, False, False, True]
+[2, 2.5, None, 5]
+[3, [True, 3], [False, 0]]
+[8, 7, None]
+ERROR: TypeError
+[4, 5]
+[3, 2, 1]
+<function>
+ERROR: NameError
+ERROR: NameError
+[20, ['HG002', 'HG003', 'HG004'], 23]
+ERROR: TypeError
+ERROR: TypeError
+4
+[1, 2]
+ERROR: TypeError
+{'a': 1, 'b': 1}
+ERROR: TypeError
+ERROR: SyntaxError
+ERROR: TypeError
+<function>
+[1, 2, 3]
+1
+1
+7
+6
+-6
+8
+'5 items'
+'5 items'
+'ac'
+'cba'
+True
+True
+<function>
+ERROR: TypeError
+[1]
+ERROR: TypeError
+{1: 'a'}
+{'a': 1, 'b': 2}
+{'a': 1}
+ERROR: TypeError
+1
+0
+ERROR: TypeError
+ERROR: TypeError
+ERROR: TypeError
+[3, 1]
+8
+97
+"'a'"
+<function>
+1
+0
+ERROR: TypeError
+2
+1

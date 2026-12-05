@@ -39,6 +39,89 @@ pub enum UnOp {
     Void,
 }
 
+/// Operations with Python semantics, produced by the Python front end. They
+/// evaluate all operands first; `and`/`or` have their own nodes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PyOp {
+    Add,
+    /// `+=`: extends a list in place, otherwise the same as `Add`.
+    IAdd,
+    Sub,
+    Mul,
+    Div,
+    FloorDiv,
+    Mod,
+    Pow,
+    Neg,
+    Pos,
+    Not,
+    /// The truth value of the operand, as a boolean.
+    Truth,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    In,
+    NotIn,
+    IsNone,
+    IsNotNone,
+    Index,
+    /// object, start or None, stop or None
+    Slice,
+    /// The items of an iterable as a list, for `for` loops.
+    Iter,
+    /// The items of an iterable, which must number exactly this many.
+    Unpack(u16),
+    Str,
+    Repr,
+    /// Concatenation of strings (the pieces of an f-string).
+    Concat,
+    Call(PyBuiltin),
+    Math(PyMath),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PyBuiltin {
+    Len,
+    Min,
+    Max,
+    Abs,
+    Round,
+    Sum,
+    Any,
+    All,
+    Range,
+    Enumerate,
+    Zip,
+    /// iterable, key function or None, reverse flag
+    Sorted,
+    Reversed,
+    Int,
+    Float,
+    Str,
+    Bool,
+    List,
+    Print,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PyMath {
+    Log,
+    Log10,
+    Log2,
+    Sqrt,
+    Exp,
+    Floor,
+    Ceil,
+    Fabs,
+    Trunc,
+    Isnan,
+    Isinf,
+    Pow,
+}
+
 /// Where a variable lives: a slot in an enclosing function frame, or a global.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VarRef {
@@ -53,6 +136,8 @@ pub enum Target {
     StrictGlobal(u32),
     Member(Box<Expr>, Rc<str>),
     Index(Box<Expr>, Box<Expr>),
+    /// Python `object[key] = value`: list index or dictionary key.
+    PyIndex(Box<Expr>, Box<Expr>),
 }
 
 #[derive(Debug)]
@@ -82,6 +167,17 @@ pub enum Expr {
     /// `delete object.property`
     Delete(Box<Expr>, Rc<str>),
     Seq(Vec<Expr>),
+    /// A global read from Python code: an undefined name is a NameError.
+    PyGlobal(u32),
+    Py(PyOp, Vec<Expr>),
+    /// Python `and` / `or`: short-circuit, returning one of the operands.
+    PyAnd(Box<Expr>, Box<Expr>),
+    PyOr(Box<Expr>, Box<Expr>),
+    /// Attribute of a host object (`INFO.AF`, `kid.GQ`).
+    PyAttr(Box<Expr>, Rc<str>),
+    PyMethod(Box<Expr>, Rc<str>, Vec<Expr>),
+    /// A value formatted with an f-string format specification.
+    PyFormat(Box<Expr>, Rc<str>),
 }
 
 #[derive(Debug)]
@@ -118,6 +214,9 @@ pub struct FuncDef {
     pub n_params: usize,
     pub n_slots: usize,
     pub body: Vec<Stmt>,
+    /// Python functions check the number of arguments: (required, total).
+    /// JavaScript functions accept any number.
+    pub arity: Option<(usize, usize)>,
 }
 
 /// A lowered top-level program: a user expression or a functions file.

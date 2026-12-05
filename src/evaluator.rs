@@ -517,6 +517,8 @@ pub struct Config {
 
 pub struct Evaluator {
     engine: Engine,
+    /// Language of the command-line expressions.
+    pub lang: crate::engine::Lang,
     shared: Shared,
     pv: PerVariant,
     info_expr: Option<Program>,
@@ -640,6 +642,7 @@ impl Evaluator {
                 strict: config.strict,
             },
             pv: PerVariant::default(),
+            lang: crate::engine::Lang::Js,
             info_expr: None,
             trio_exprs: Vec::new(),
             group_exprs: Vec::new(),
@@ -672,7 +675,11 @@ impl Evaluator {
     }
 
     pub fn compile(&mut self, source: &str) -> Result<Program> {
-        self.engine.compile_js(source).map_err(anyhow::Error::msg)
+        match self.lang {
+            crate::engine::Lang::Js => self.engine.compile_js(source),
+            crate::engine::Lang::Py => self.engine.compile_py(source),
+        }
+        .map_err(anyhow::Error::msg)
     }
 
     pub fn set_info_expr(&mut self, source: &str) -> Result<()> {
@@ -696,9 +703,13 @@ impl Evaluator {
         self.groups.push(BoundGroup { slots, group });
     }
 
-    /// Run a functions file (`--js`) so its functions and variables become globals.
-    pub fn load_functions(&mut self, source: &str) -> Result<()> {
-        let program = self.engine.compile_js_file(source).map_err(|e| anyhow::anyhow!("error evaluating code: {e}"))?;
+    /// Run a functions file (`--js` or `--py`) so its functions and variables become globals.
+    pub fn load_functions(&mut self, source: &str, lang: crate::engine::Lang) -> Result<()> {
+        let program = match lang {
+            crate::engine::Lang::Js => self.engine.compile_js_file(source),
+            crate::engine::Lang::Py => self.engine.compile_py_file(source),
+        }
+        .map_err(|e| anyhow::anyhow!("error evaluating code: {e}"))?;
         let mut no_host = NoHost;
         self.engine.run(&program, &mut no_host).map_err(|e| anyhow::anyhow!("error evaluating code: {e}"))?;
         Ok(())
@@ -949,7 +960,7 @@ impl Evaluator {
 }
 
 /// Host used while loading function files, before any variant exists.
-struct NoHost;
+pub struct NoHost;
 
 impl Host for NoHost {
     fn get(&mut self, _obj: HostObj, name: &str) -> JsResult<Value> {
