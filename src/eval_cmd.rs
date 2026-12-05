@@ -79,6 +79,7 @@ pub fn run(args: &EvalArgs) -> Result<()> {
             Lang::Py => engine.compile_py(source),
         };
         let line = match compiled {
+            Err(e) if e.starts_with(crate::engine::quick::OOM_PREFIX) => anyhow::bail!("{e}"),
             Err(e) => format!("ERROR: {}", e.lines().next().unwrap_or("")),
             Ok(program) => match engine.run(&program, &mut host) {
                 Ok(value) => match lang {

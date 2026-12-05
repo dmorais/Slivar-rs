@@ -46,6 +46,8 @@ thread_local! {
     static USED: Cell<usize> = const { Cell::new(0) };
     static LIMIT: Cell<usize> = const { Cell::new(usize::MAX) };
     static TRIPPED: Cell<bool> = const { Cell::new(false) };
+    /// A QuickJS engine exists on this thread.
+    static LIVE: Cell<bool> = const { Cell::new(false) };
 }
 
 /// QuickJS's memory comes from here, so that reaching the limit is seen
@@ -405,6 +407,8 @@ const BOOTSTRAP: &str = r#"
     // into text (a sample, INFO), and the expression goes on.
     globalThis.debug = function (x) {
         var text;
+        // No argument: upstream prints an empty line.
+        if (arguments.length === 0) { debug(""); return; }
         if (arguments.length > 1) {
             // Several values: joined as the native engine prints them; one that
             // cannot be turned into text is an error, as upstream.
@@ -444,6 +448,20 @@ pub struct Quick {
     new_variant: bool,
     // Dropped after the context and the functions saved from it.
     _runtime: Runtime,
+    // Declared after the runtime, so dropped after it.
+    _live: LiveGuard,
+}
+
+/// Marks this thread free for another engine once the runtime is gone, and
+/// forgets any bytes QuickJS leaked (it does in a few error paths).
+struct LiveGuard;
+
+impl Drop for LiveGuard {
+    fn drop(&mut self) {
+        USED.with(|u| u.set(0));
+        TRIPPED.with(|t| t.set(false));
+        LIVE.with(|l| l.set(false));
+    }
 }
 
 fn message(ctx: &Ctx, e: CaughtError) -> String {
@@ -502,12 +520,20 @@ impl Quick {
                 _ => return Err(format!("SLIVAR_QUICKJS_MEMORY_MB must be a whole number of MiB from 16 to 1048576 (got '{v}')")),
             },
         } << 20;
+        // The counters are per thread, so only one QuickJS engine may live on a
+        // thread at a time; slivar-rs never needs more.
+        if LIVE.with(|l| l.replace(true)) {
+            return Err("internal error: a second QuickJS engine on one thread".to_string());
+        }
+        let live = LiveGuard;
         LIMIT.with(|l| l.set(memory_limit));
         TRIPPED.with(|t| t.set(false));
         let runtime = Runtime::new_with_alloc(LimitedAllocator).map_err(|e| e.to_string())?;
         runtime.set_max_stack_size(STACK_LIMIT);
         // Polled by QuickJS in loops and calls: once the memory limit is
-        // reached the script stops, and no `catch` or `finally` runs.
+        // reached the script stops at the next check. Code before that check
+        // (a `catch` or `finally` block, one long built-in call) still runs,
+        // but its result is discarded and the run ends (see `run`).
         runtime.set_interrupt_handler(Some(Box::new(|| TRIPPED.with(Cell::get))));
         let context = Context::full(&runtime).map_err(|e| e.to_string())?;
         DIRTY.with(|d| d.set(false));
@@ -527,7 +553,7 @@ impl Quick {
                 Ok(Persistent::save(&ctx, sweep))
             })
             .map_err(|e| format!("could not start QuickJS: {e}"))?;
-        Ok(Quick { context, programs: Vec::new(), sweep: Some(sweep), new_variant: false, broken: None, memory_limit, _runtime: runtime })
+        Ok(Quick { context, programs: Vec::new(), sweep: Some(sweep), new_variant: false, broken: None, memory_limit, _runtime: runtime, _live: live })
     }
 
     /// A new variant is loaded: assigned properties lapse as described at
@@ -551,7 +577,7 @@ impl Quick {
 
     /// Compile a command-line expression (strict mode, as upstream).
     pub fn compile_expression(&mut self, source: &str) -> Result<usize, String> {
-        let program = self.context.with(|ctx| {
+        let compiled = self.context.with(|ctx| {
             check_syntax(&ctx, source).map_err(|e| format!("{e}\nexpression was:'{source}'"))?;
             let shape = super::js::program_shape(source);
             if shape.single_expression {
@@ -570,10 +596,13 @@ impl Quick {
             // without, they run as a plain program so that a function declared
             // here is visible to the other expressions, as upstream.
             Ok(Program::Statements(if shape.lexical { format!("\"use strict\";{{\n{source}\n}}") } else { format!("\"use strict\";\n{source}") }))
-        })?;
+        });
+        // Checked before the compile error: reaching the limit while compiling
+        // must stop the run, not read as a syntax error.
         if let Some(e) = self.out_of_memory() {
             return Err(e.msg);
         }
+        let program = compiled?;
         self.programs.push(program);
         Ok(self.programs.len() - 1)
     }

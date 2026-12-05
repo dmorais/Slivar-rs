@@ -458,3 +458,31 @@ fn quickjs_out_of_memory_cannot_be_swallowed() {
         assert_eq!(code, Some(0), "{expr}: {stderr}");
     }
 }
+
+/// Findings of the fourth review.
+#[test]
+fn fourth_quickjs_review_findings_stay_fixed() {
+    // Reaching the memory limit while compiling an expression stops `eval`.
+    let dir = std::env::temp_dir().join(format!("slivar-rs-compile-oom-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("e.txt");
+    let huge = format!("[{}0].length", "[1,2,3,{a:\"x\"}],".repeat(400_000));
+    fs::write(&file, format!("1+1\n{huge}\n2+2\n")).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_slivar-rs"))
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .env("SLIVAR_QUICKJS_MEMORY_MB", "16")
+        .args(["eval", "--js-engine", "quickjs", "-f", file.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let _ = fs::remove_dir_all(&dir);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("ran out of memory"));
+    assert!(!stdout.contains('4'), "{stdout}");
+
+    // debug() with no argument prints an empty line, as upstream and the native engine.
+    for engine in ["native", "quickjs"] {
+        let (_, _, stderr) = expr_run(&["--js-engine", engine, "--info", "debug(); debug('@@x'); true"]);
+        assert!(stderr.contains("\n\n@@x") || stderr.starts_with("\n@@x"), "{engine}: {stderr:?}");
+    }
+}

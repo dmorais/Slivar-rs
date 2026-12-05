@@ -86,6 +86,11 @@ evaluated: methods the engine lacks (for example `padStart`, `flatMap`,
 `Math.random`), assigning to `INFO`/`variant`/sample attributes, and the
 `index` property of a `match` result.
 
+`Error(...)` and `new Error(...)` give the text of the error (`"Error: x"`),
+not an object: throwing it reports the right message, but
+`new Error('x').message` is undefined and `typeof` gives `'string'`.
+Upstream gives an object.
+
 ### The QuickJS fallback
 
 JavaScript the native engine refuses when it is loaded runs in QuickJS
@@ -122,8 +127,15 @@ What to know before relying on it:
 - Memory is limited to 1 GiB (`SLIVAR_QUICKJS_MEMORY_MB` changes it) and the
   JavaScript stack to 8 MiB. Reaching the memory limit stops the run, even
   if the script catches the error: the limit is enforced where QuickJS
-  obtains its memory, not through an exception. Too deep a recursion is an
-  ordinary per-variant error. As with upstream and
+  obtains its memory, not through an exception. A reserve lets the script
+  reach its next check, so the process can briefly hold about 1.25 times the
+  limit plus 8 MiB; a `catch` or `finally` block may run in that time, but
+  nothing it computes is written. Too deep a recursion is an ordinary
+  per-variant error.
+- QuickJS leaks about 100 KB each time a BigInt computation fails for size
+  (`10n ** BigInt(1000000)` in a `try`); the leak counts against the limit,
+  so a run that does this on every variant ends with "ran out of memory"
+  after about 10,000 variants. As with upstream and
   the native engine, nothing interrupts `while (true) {}`, nor a promise
   callback that keeps scheduling itself.
 - Python functions cannot be combined with `--js-engine quickjs`.
@@ -460,7 +472,7 @@ lint and tests on pushes to `main` and on pull requests, then the static
 build for x86-64 and arm64 with the tests run against the binary. A tag
 equal to `v` plus the version in `Cargo.toml` also builds and tests on macOS
 (arm64) and attaches the three binaries to a draft release (any other tag
-starting with `v` fails at the first step), which stays
+starting with `v` fails right after checkout), which stays
 private until published by hand. The macOS job runs for tags and manual
 starts only, because macOS minutes are billed at ten times the Linux rate on
 a private repository. The workflow has not run yet: it cannot be tested
