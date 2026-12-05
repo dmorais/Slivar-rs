@@ -235,3 +235,55 @@ def loop_else_free(xs):
         found = xs[i] == 3
         i += 1
     return [found, i]
+
+
+def tick(log, value):
+    """Record an evaluation, for probes that check what is evaluated and how often."""
+    log.append(value)
+    return value
+
+
+def comp_outer(xs):
+    return [xs for xs in [xs, xs]]
+
+
+def comp_same(x):
+    return [x * 2 for x in x]
+
+
+def comp_split(s):
+    return [s.upper() for s in s.split(",")]
+
+
+def comp_range(n):
+    return [n for n in range(n) if n % 2]
+
+
+def gen_same(xs):
+    return [sum(xs for xs in xs), any(xs > 1 for xs in xs), all(xs > 0 for xs in xs)]
+
+
+def cyclic():
+    x = [1]
+    x.append(x)
+    return x
+
+
+def cyclic_dict():
+    d = {"a": 1}
+    d["self"] = d
+    return d
+
+
+def in_place(n):
+    a = b = [1]
+    a *= n
+    c = d = [1]
+    c += [2]
+    e = f = "s"
+    e *= 2
+    return [a, b, c, d, e, f]
+
+
+def too_deep(n):
+    return too_deep(n + 1)

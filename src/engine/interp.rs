@@ -269,7 +269,8 @@ impl Engine {
         match callee {
             Value::Closure(c) => {
                 if self.depth >= MAX_DEPTH {
-                    return err("RangeError: call stack too deep");
+                    // Python functions carry an arity; they get Python's name for the error.
+                    return err(if c.def.arity.is_some() { "RecursionError: maximum recursion depth exceeded" } else { "RangeError: call stack too deep" });
                 }
                 if let Some((required, total)) = c.def.arity {
                     if args.len() < required || args.len() > total {

@@ -10,7 +10,21 @@ use std::cmp::Ordering;
 use std::rc::Rc;
 
 /// Lists longer than this are refused (`range(10**9)` would exhaust memory).
-const MAX_LIST: f64 = 50_000_000.0;
+const MAX_LIST: f64 = 10_000_000.0;
+/// Strings longer than this many bytes are refused.
+const MAX_STR: f64 = 100_000_000.0;
+/// Nesting beyond this in a comparison or a printout is an error (a list
+/// that contains itself, or data nested absurdly deep).
+const MAX_NESTING: usize = 200;
+
+fn memory_error<T>(what: &str) -> JsResult<T> {
+    err(format!("MemoryError: {what} too large"))
+}
+
+/// Whitespace as `str.split()` and `str.strip()` see it.
+fn is_space(c: char) -> bool {
+    c.is_whitespace() || ('\x1c'..='\x1f').contains(&c)
+}
 
 pub fn truthy(v: &Value) -> bool {
     match v {
@@ -58,49 +72,118 @@ fn is_none(v: &Value) -> bool {
 }
 
 pub fn py_eq(a: &Value, b: &Value) -> bool {
+    eq_at(a, b, 0).unwrap_or(false)
+}
+
+/// Equality; an error when the values nest too deep to compare.
+fn eq_checked(a: &Value, b: &Value) -> JsResult<bool> {
+    eq_at(a, b, 0)
+}
+
+fn too_deep<T>() -> JsResult<T> {
+    err("RecursionError: maximum recursion depth exceeded in comparison")
+}
+
+fn eq_at(a: &Value, b: &Value, depth: usize) -> JsResult<bool> {
     if let (Some(x), Some(y)) = (num(a), num(b)) {
-        return x == y;
+        return Ok(x == y);
     }
-    match (a, b) {
+    Ok(match (a, b) {
         (a, b) if is_none(a) || is_none(b) => is_none(a) && is_none(b),
         (Value::Str(x), Value::Str(y)) => x == y,
         (Value::Array(x), Value::Array(y)) => {
             if Rc::ptr_eq(x, y) {
-                return true;
+                return Ok(true);
+            }
+            if depth > MAX_NESTING {
+                return too_deep();
             }
             let (x, y) = (x.borrow(), y.borrow());
-            x.len() == y.len() && x.iter().zip(y.iter()).all(|(p, q)| py_eq(p, q))
+            if x.len() != y.len() {
+                return Ok(false);
+            }
+            for (p, q) in x.iter().zip(y.iter()) {
+                if !eq_at(p, q, depth + 1)? {
+                    return Ok(false);
+                }
+            }
+            true
         }
         (Value::Object(x), Value::Object(y)) => {
             if Rc::ptr_eq(x, y) {
-                return true;
+                return Ok(true);
+            }
+            if depth > MAX_NESTING {
+                return too_deep();
             }
             let (x, y) = (x.borrow(), y.borrow());
-            x.len() == y.len() && x.iter().all(|(k, v)| y.iter().any(|(k2, v2)| k == k2 && py_eq(v, v2)))
+            if x.len() != y.len() {
+                return Ok(false);
+            }
+            for (k, v) in x.iter() {
+                match y.iter().find(|(k2, _)| k == k2) {
+                    Some((_, v2)) if eq_at(v, v2, depth + 1)? => {}
+                    _ => return Ok(false),
+                }
+            }
+            true
         }
         _ => a.strict_equals(b),
-    }
+    })
 }
 
 /// Ordering for `<`, `sorted`, `min` and `max`. `None` for an unordered pair
 /// (a NaN); an error for types Python does not compare.
 fn py_cmp(a: &Value, b: &Value, op: &str) -> JsResult<Option<Ordering>> {
+    cmp_at(a, b, op, 0)
+}
+
+fn cmp_at(a: &Value, b: &Value, op: &str, depth: usize) -> JsResult<Option<Ordering>> {
     if let (Some(x), Some(y)) = (num(a), num(b)) {
         return Ok(x.partial_cmp(&y));
     }
     match (a, b) {
         (Value::Str(x), Value::Str(y)) => Ok(Some(x.chars().cmp(y.chars()))),
         (Value::Array(x), Value::Array(y)) => {
+            if depth > MAX_NESTING {
+                return too_deep();
+            }
             let (x, y) = (x.borrow(), y.borrow());
             for (p, q) in x.iter().zip(y.iter()) {
-                if !py_eq(p, q) {
-                    return py_cmp(p, q, op);
+                if !eq_at(p, q, depth + 1)? {
+                    return cmp_at(p, q, op, depth + 1);
                 }
             }
             Ok(Some(x.len().cmp(&y.len())))
         }
         _ => type_error(format!("'{op}' not supported between instances of '{}' and '{}'", type_name(a), type_name(b))),
     }
+}
+
+/// The shortest digits that read back as `n`, and its decimal exponent.
+/// Where two shortest candidates are equally near, the even one is taken, as
+/// CPython does (Rust's own formatting takes the upper one).
+fn shortest_digits(n: f64) -> (String, i32) {
+    let sci = format!("{:e}", n.abs());
+    let (mantissa, exp) = sci.split_once('e').unwrap_or((&sci, "0"));
+    let exp: i32 = exp.parse().unwrap_or(0);
+    let mut digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
+    let k = digits.len();
+    // A tie shows as an exact expansion that continues with 5 and then zeros.
+    let exact = format!("{:.*e}", k + 25, n.abs());
+    let exact_digits: String = exact.split('e').next().unwrap_or("").chars().filter(char::is_ascii_digit).collect();
+    if exact_digits.as_bytes().get(k) == Some(&b'5') && exact_digits[k + 1..].bytes().all(|b| b == b'0') {
+        let full = format!("{:.800e}", n.abs());
+        let full_digits: String = full.split('e').next().unwrap_or("").chars().filter(char::is_ascii_digit).collect();
+        if full_digits[k + 1..].bytes().all(|b| b == b'0') {
+            let truncated = &full_digits[..k];
+            let last = truncated.as_bytes()[k - 1] - b'0';
+            if last.is_multiple_of(2) {
+                digits = truncated.to_string();
+            }
+        }
+    }
+    (digits, exp)
 }
 
 fn fmt_float(n: f64) -> String {
@@ -110,15 +193,23 @@ fn fmt_float(n: f64) -> String {
     if n.is_infinite() {
         return if n > 0.0 { "inf".into() } else { "-inf".into() };
     }
-    // Shortest digits that read back as the same number, as Python's repr.
-    let sci = format!("{n:e}");
-    let (mantissa, exp) = sci.split_once('e').unwrap_or((&sci, "0"));
-    let exp: i32 = exp.parse().unwrap_or(0);
+    let (digits, exp) = shortest_digits(n);
+    let sign = if n.is_sign_negative() { "-" } else { "" };
     if (-4..16).contains(&exp) {
-        let plain = format!("{n}");
-        if plain.contains('.') { plain } else { format!("{plain}.0") }
+        let body = if exp < 0 {
+            format!("0.{}{digits}", "0".repeat((-exp - 1) as usize))
+        } else {
+            let point = exp as usize + 1;
+            if digits.len() <= point {
+                format!("{digits}{}.0", "0".repeat(point - digits.len()))
+            } else {
+                format!("{}.{}", &digits[..point], &digits[point..])
+            }
+        };
+        format!("{sign}{body}")
     } else {
-        format!("{mantissa}e{}{:02}", if exp < 0 { '-' } else { '+' }, exp.abs())
+        let mantissa = if digits.len() > 1 { format!("{}.{}", &digits[..1], &digits[1..]) } else { digits };
+        format!("{sign}{mantissa}e{}{:02}", if exp < 0 { '-' } else { '+' }, exp.abs())
     }
 }
 
@@ -130,6 +221,11 @@ pub fn fmt_num(n: f64) -> String {
     } else {
         fmt_float(n)
     }
+}
+
+/// True for characters Python's repr writes as an escape.
+fn needs_escape(c: char) -> bool {
+    c.is_control() || (c.is_whitespace() && c != ' ') || matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{feff}')
 }
 
 fn repr_str(s: &str) -> String {
@@ -146,7 +242,10 @@ fn repr_str(s: &str) -> String {
                 out.push('\\');
                 out.push(c);
             }
-            c if (c as u32) < 0x20 || c as u32 == 0x7f => out.push_str(&format!("\\x{:02x}", c as u32)),
+            c if needs_escape(c) => {
+                let code = c as u32;
+                out.push_str(&if code < 0x100 { format!("\\x{code:02x}") } else if code < 0x10000 { format!("\\u{code:04x}") } else { format!("\\U{code:08x}") });
+            }
             c => out.push(c),
         }
     }
@@ -155,24 +254,66 @@ fn repr_str(s: &str) -> String {
 }
 
 pub fn py_repr(v: &Value) -> String {
-    match v {
-        Value::Str(s) => repr_str(s),
-        other => py_str(other),
-    }
+    let mut out = String::new();
+    write_value(v, true, &mut Vec::new(), &mut out);
+    out
 }
 
 pub fn py_str(v: &Value) -> String {
+    let mut out = String::new();
+    write_value(v, false, &mut Vec::new(), &mut out);
+    out
+}
+
+/// Write `v` as Python prints it. `open` holds the containers being
+/// written, so one that contains itself prints as `[...]`.
+fn write_value(v: &Value, quoted: bool, open: &mut Vec<*const ()>, out: &mut String) {
     match v {
-        Value::Undefined | Value::Null => "None".into(),
-        Value::Bool(true) => "True".into(),
-        Value::Bool(false) => "False".into(),
-        Value::Num(n) => fmt_num(*n),
-        Value::Str(s) => s.to_string(),
-        Value::Array(a) => format!("[{}]", a.borrow().iter().map(py_repr).collect::<Vec<_>>().join(", ")),
-        Value::Object(o) => format!("{{{}}}", o.borrow().iter().map(|(k, v)| format!("{}: {}", repr_str(k), py_repr(v))).collect::<Vec<_>>().join(", ")),
-        Value::Closure(_) | Value::Native(_) => "<function>".into(),
-        Value::Host(_) => "<object>".into(),
-        Value::Regex(_) => "<regex>".into(),
+        Value::Undefined | Value::Null => out.push_str("None"),
+        Value::Bool(true) => out.push_str("True"),
+        Value::Bool(false) => out.push_str("False"),
+        Value::Num(n) => out.push_str(&fmt_num(*n)),
+        Value::Str(s) if quoted => out.push_str(&repr_str(s)),
+        Value::Str(s) => out.push_str(s),
+        Value::Array(a) => {
+            let id = Rc::as_ptr(a) as *const ();
+            if open.contains(&id) || open.len() > MAX_NESTING {
+                out.push_str("[...]");
+                return;
+            }
+            open.push(id);
+            out.push('[');
+            for (i, item) in a.borrow().iter().enumerate() {
+                if i > 0 {
+                    out.push_str(", ");
+                }
+                write_value(item, true, open, out);
+            }
+            out.push(']');
+            open.pop();
+        }
+        Value::Object(o) => {
+            let id = Rc::as_ptr(o) as *const ();
+            if open.contains(&id) || open.len() > MAX_NESTING {
+                out.push_str("{...}");
+                return;
+            }
+            open.push(id);
+            out.push('{');
+            for (i, (k, item)) in o.borrow().iter().enumerate() {
+                if i > 0 {
+                    out.push_str(", ");
+                }
+                out.push_str(&repr_str(k));
+                out.push_str(": ");
+                write_value(item, true, open, out);
+            }
+            out.push('}');
+            open.pop();
+        }
+        Value::Closure(_) | Value::Native(_) => out.push_str("<function>"),
+        Value::Host(_) => out.push_str("<object>"),
+        Value::Regex(_) => out.push_str("<regex>"),
     }
 }
 
@@ -195,11 +336,28 @@ fn operands<T>(sym: &str, a: &Value, b: &Value) -> JsResult<T> {
     type_error(format!("unsupported operand type(s) for {sym}: '{}' and '{}'", type_name(a), type_name(b)))
 }
 
-fn repeat_count(n: f64) -> JsResult<usize> {
+/// How often a sequence of `len` items is repeated by `* n`, within `limit`
+/// items in total.
+fn repeat_count(n: f64, len: usize, limit: f64, what: &str) -> JsResult<usize> {
     if n.fract() != 0.0 {
         return type_error("can't multiply sequence by non-int of type 'float'".into());
     }
-    Ok(n.max(0.0) as usize)
+    if len == 0 || n <= 0.0 {
+        return Ok(0);
+    }
+    if n * len as f64 > limit {
+        return memory_error(what);
+    }
+    Ok(n as usize)
+}
+
+fn repeat_list(items: &[Value], n: f64) -> JsResult<Vec<Value>> {
+    let count = repeat_count(n, items.len(), MAX_LIST, "list")?;
+    let mut out = Vec::with_capacity(items.len() * count);
+    for _ in 0..count {
+        out.extend(items.iter().cloned());
+    }
+    Ok(out)
 }
 
 /// CPython's float divmod: the remainder takes the sign of the divisor and
@@ -225,10 +383,10 @@ fn divmod(a: f64, b: f64) -> (f64, f64) {
 }
 
 fn pow(a: f64, b: f64) -> JsResult<Value> {
-    if a == 0.0 && b < 0.0 {
+    if a == 0.0 && b < 0.0 && b.is_finite() {
         return err("ZeroDivisionError: 0.0 cannot be raised to a negative power");
     }
-    if a < 0.0 && b.fract() != 0.0 && b.is_finite() {
+    if a < 0.0 && a.is_finite() && b.fract() != 0.0 && b.is_finite() {
         return err("ValueError: a negative number raised to a fractional power is a complex number, which is not supported");
     }
     let r = a.powf(b);
@@ -251,20 +409,28 @@ pub fn binary(op: PyOp, a: &Value, b: &Value, host: &mut dyn Host) -> JsResult<V
             Ne => return Ok(Value::Bool(x != y)),
             Add | IAdd => return Ok(Value::Num(x + y)),
             Sub => return Ok(Value::Num(x - y)),
-            Mul => return Ok(Value::Num(x * y)),
+            Mul | IMul => return Ok(Value::Num(x * y)),
             _ => {}
         }
     }
     Ok(match op {
-        Eq => Value::Bool(py_eq(a, b)),
-        Ne => Value::Bool(!py_eq(a, b)),
+        Eq => Value::Bool(eq_checked(a, b)?),
+        Ne => Value::Bool(!eq_checked(a, b)?),
         Lt => Value::Bool(py_cmp(a, b, "<")? == Some(Ordering::Less)),
         Le => Value::Bool(matches!(py_cmp(a, b, "<=")?, Some(Ordering::Less | Ordering::Equal))),
         Gt => Value::Bool(py_cmp(a, b, ">")? == Some(Ordering::Greater)),
         Ge => Value::Bool(matches!(py_cmp(a, b, ">=")?, Some(Ordering::Greater | Ordering::Equal))),
         Add | IAdd => match (a, b) {
-            (Value::Str(x), Value::Str(y)) => Value::str(&format!("{x}{y}")),
+            (Value::Str(x), Value::Str(y)) => {
+                if (x.len() + y.len()) as f64 > MAX_STR {
+                    return memory_error("string");
+                }
+                Value::str(&format!("{x}{y}"))
+            }
             (Value::Array(x), Value::Array(y)) => {
+                if (x.borrow().len() + y.borrow().len()) as f64 > MAX_LIST {
+                    return memory_error("list");
+                }
                 if op == IAdd {
                     let extra = y.borrow().clone();
                     x.borrow_mut().extend(extra);
@@ -280,19 +446,17 @@ pub fn binary(op: PyOp, a: &Value, b: &Value, host: &mut dyn Host) -> JsResult<V
                 _ => return operands("+", a, b),
             },
         },
-        Mul => match (a, b) {
-            (Value::Str(s), n) | (n, Value::Str(s)) if num(n).is_some() => Value::str(&s.repeat(repeat_count(num(n).unwrap_or(0.0))?)),
+        Mul | IMul => match (a, b) {
+            (Value::Str(t), n) | (n, Value::Str(t)) if num(n).is_some() => Value::str(&t.repeat(repeat_count(num(n).unwrap_or(0.0), t.len(), MAX_STR, "string")?)),
             (Value::Array(l), n) | (n, Value::Array(l)) if num(n).is_some() => {
-                let count = repeat_count(num(n).unwrap_or(0.0))?;
-                let items = l.borrow();
-                if items.len() as f64 * count as f64 > MAX_LIST {
-                    return err("MemoryError: list too large");
+                let out = repeat_list(&l.borrow(), num(n).unwrap_or(0.0))?;
+                // `xs *= n` changes the list itself.
+                if op == IMul && matches!(a, Value::Array(_)) {
+                    *l.borrow_mut() = out;
+                    a.clone()
+                } else {
+                    Value::array(out)
                 }
-                let mut out = Vec::with_capacity(items.len() * count);
-                for _ in 0..count {
-                    out.extend(items.iter().cloned());
-                }
-                Value::array(out)
             }
             _ => match (num(a), num(b)) {
                 (Some(x), Some(y)) => Value::Num(x * y),
@@ -383,6 +547,7 @@ fn index(obj: &Value, key: &Value, host: &mut dyn Host) -> JsResult<Value> {
                 Some((_, v)) => Ok(v.clone()),
                 None => err(format!("KeyError: {}", repr_str(k))),
             },
+            Value::Array(_) | Value::Object(_) => type_error(format!("unhashable type: '{}'", type_name(key))),
             other => err(format!("KeyError: {} (dictionary keys are strings here)", py_repr(other))),
         },
         Value::Host(h) => match key {
@@ -498,6 +663,9 @@ fn round(n: f64, digits: f64) -> f64 {
         format!("{n:.digits$}").parse().unwrap_or(n)
     } else {
         let scale = 10f64.powf(-digits);
+        if !scale.is_finite() {
+            return 0.0;
+        }
         let q = n / scale;
         let r = q.round();
         // Ties go to the even neighbour.
@@ -506,24 +674,30 @@ fn round(n: f64, digits: f64) -> f64 {
     }
 }
 
+/// Underscores are allowed only between two digits.
+fn underscores_ok(t: &str) -> bool {
+    let b = t.as_bytes();
+    (0..b.len()).all(|i| b[i] != b'_' || (i > 0 && i + 1 < b.len() && b[i - 1].is_ascii_digit() && b[i + 1].is_ascii_digit()))
+}
+
 fn parse_int(text: &str) -> Option<f64> {
-    let t = text.trim();
+    let t = text.trim_matches(is_space);
     let digits = t.strip_prefix(['+', '-']).unwrap_or(t);
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit() || b == b'_') || digits.starts_with('_') || digits.ends_with('_') || digits.contains("__") {
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit() || b == b'_') || !underscores_ok(digits) {
         return None;
     }
     t.replace('_', "").parse::<f64>().ok()
 }
 
 fn parse_float(text: &str) -> Option<f64> {
-    let t = text.trim();
+    let t = text.trim_matches(is_space);
     match t.to_ascii_lowercase().as_str() {
         "nan" | "+nan" | "-nan" => return Some(f64::NAN),
         "inf" | "+inf" | "infinity" | "+infinity" => return Some(f64::INFINITY),
         "-inf" | "-infinity" => return Some(f64::NEG_INFINITY),
         _ => {}
     }
-    if t.is_empty() || !t.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'.' | b'e' | b'E' | b'+' | b'-' | b'_')) {
+    if t.is_empty() || !t.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'.' | b'e' | b'E' | b'+' | b'-' | b'_')) || !underscores_ok(t) {
         return None;
     }
     t.replace('_', "").parse::<f64>().ok()
@@ -602,7 +776,8 @@ pub fn builtin(engine: &mut Engine, f: PyBuiltin, args: &[Value], host: &mut dyn
             if is_none(arg(1)) && !n.is_finite() {
                 return err(if n.is_nan() { "ValueError: cannot convert float NaN to integer" } else { "OverflowError: cannot convert float infinity to integer" });
             }
-            Value::Num(round(n, digits))
+            let r = round(n, digits);
+            Value::Num(if is_none(arg(1)) { r + 0.0 } else { r })
         }
         Sum => {
             if args.is_empty() || args.len() > 2 {
@@ -631,7 +806,7 @@ pub fn builtin(engine: &mut Engine, f: PyBuiltin, args: &[Value], host: &mut dyn
             }
             let count = ((stop - start) / step).ceil().max(0.0);
             if count > MAX_LIST {
-                return err("MemoryError: range too large");
+                return memory_error("range");
             }
             Value::array((0..count as usize).map(|i| Value::Num(start + step * i as f64)).collect())
         }
@@ -653,6 +828,7 @@ pub fn builtin(engine: &mut Engine, f: PyBuiltin, args: &[Value], host: &mut dyn
             items.reverse();
             Value::array(items)
         }
+        Int | Float if args.is_empty() => Value::Num(0.0),
         Int => match one("int")? {
             Value::Str(s) => match parse_int(s) {
                 Some(n) => Value::Num(n),
@@ -661,7 +837,8 @@ pub fn builtin(engine: &mut Engine, f: PyBuiltin, args: &[Value], host: &mut dyn
             v => match num(v) {
                 Some(n) if n.is_nan() => return err("ValueError: cannot convert float NaN to integer"),
                 Some(n) if n.is_infinite() => return err("OverflowError: cannot convert float infinity to integer"),
-                Some(n) => Value::Num(n.trunc()),
+                // Whole numbers have no negative zero.
+                Some(n) => Value::Num(n.trunc() + 0.0),
                 None => return type_error(format!("int() argument must be a string or a number, not '{}'", type_name(v))),
             },
         },
@@ -704,8 +881,11 @@ pub fn math(f: PyMath, args: &[Value]) -> JsResult<Value> {
     Ok(match f {
         Log | Log10 | Log2 if x <= 0.0 => return domain(),
         Log if args.len() == 2 => {
-            if xs[1] <= 0.0 || xs[1] == 1.0 {
+            if xs[1] <= 0.0 {
                 return domain();
+            }
+            if xs[1] == 1.0 {
+                return err("ZeroDivisionError: float division by zero");
             }
             Value::Num(x.ln() / xs[1].ln())
         }
@@ -733,7 +913,11 @@ pub fn math(f: PyMath, args: &[Value]) -> JsResult<Value> {
             if x == 0.0 && xs[1] < 0.0 || (x < 0.0 && xs[1].fract() != 0.0 && xs[1].is_finite()) {
                 return domain();
             }
-            Value::Num(x.powf(xs[1]))
+            let r = x.powf(xs[1]);
+            if r.is_infinite() && x.is_finite() && xs[1].is_finite() {
+                return err("OverflowError: math range error");
+            }
+            Value::Num(r)
         }
     })
 }
@@ -748,6 +932,9 @@ pub fn nary(engine: &mut Engine, op: PyOp, args: &[Value], host: &mut dyn Host) 
                 match a {
                     Value::Str(s) => out.push_str(s),
                     other => out.push_str(&py_str(other)),
+                }
+                if out.len() as f64 > MAX_STR {
+                    return memory_error("string");
                 }
             }
             Ok(Value::str(&out))
@@ -771,17 +958,30 @@ fn group_thousands(digits: &str) -> String {
     out
 }
 
-/// Format `v` with an f-string specification: `[[fill]align][sign][0][width][,][.precision][type]`
-/// with the types d, f, e, %, s.
-pub fn format_spec(v: &Value, spec: &str) -> JsResult<String> {
-    let bad = || err::<String>(format!("ValueError: format specification '{spec}' is not supported"));
+/// A parsed f-string format specification:
+/// `[[fill]align][sign][0][width][,][.precision][type]`.
+pub struct Spec {
+    fill: Option<char>,
+    align: Option<char>,
+    sign: char,
+    zero: bool,
+    width: usize,
+    comma: bool,
+    precision: Option<usize>,
+    ty: Option<char>,
+}
+
+/// Parse a format specification. The front end calls this when a file is
+/// loaded, so an unsupported one is refused before any variant is read.
+pub fn parse_spec(spec: &str) -> Result<Spec, String> {
     let cs: Vec<char> = spec.chars().collect();
+    let is_align = |c: &char| matches!(c, '<' | '>' | '^' | '=');
     let mut i = 0;
-    let (mut fill, mut align) = (' ', None);
-    if cs.len() >= 2 && matches!(cs[1], '<' | '>' | '^') {
-        (fill, align) = (cs[0], Some(cs[1]));
+    let (mut fill, mut align) = (None, None);
+    if cs.len() >= 2 && is_align(&cs[1]) {
+        (fill, align) = (Some(cs[0]), Some(cs[1]));
         i = 2;
-    } else if cs.first().is_some_and(|c| matches!(c, '<' | '>' | '^')) {
+    } else if cs.first().is_some_and(is_align) {
         align = Some(cs[0]);
         i = 1;
     }
@@ -790,31 +990,34 @@ pub fn format_spec(v: &Value, spec: &str) -> JsResult<String> {
         sign = cs[i];
         i += 1;
     }
-    let mut zero = false;
-    if cs.get(i) == Some(&'0') {
-        zero = true;
+    if cs.get(i).is_some_and(|c| matches!(c, '#' | 'z')) {
+        return Err(format!("the '{}' option of a format specification", cs[i]));
+    }
+    let zero = cs.get(i) == Some(&'0');
+    if zero {
         i += 1;
     }
     let mut width = 0usize;
     while let Some(d) = cs.get(i).and_then(|c| c.to_digit(10)) {
-        width = width * 10 + d as usize;
+        width = width.saturating_mul(10).saturating_add(d as usize);
         i += 1;
     }
     let comma = cs.get(i) == Some(&',');
     if comma {
         i += 1;
+    } else if cs.get(i) == Some(&'_') {
+        return Err("the '_' grouping option (use ',')".to_string());
     }
-    let mut precision: Option<usize> = None;
+    let mut precision = None;
     if cs.get(i) == Some(&'.') {
         i += 1;
-        let mut p = 0usize;
-        let from = i;
+        let (mut p, from) = (0usize, i);
         while let Some(d) = cs.get(i).and_then(|c| c.to_digit(10)) {
-            p = p * 10 + d as usize;
+            p = p.saturating_mul(10).saturating_add(d as usize);
             i += 1;
         }
         if i == from {
-            return bad();
+            return Err(format!("the format specification '{spec}'"));
         }
         precision = Some(p);
     }
@@ -822,87 +1025,51 @@ pub fn format_spec(v: &Value, spec: &str) -> JsResult<String> {
     if ty.is_some() {
         i += 1;
     }
-    if i != cs.len() || width > 10_000 || precision.is_some_and(|p| p > 300) {
-        return bad();
+    if i != cs.len() {
+        return Err(format!("the format specification '{spec}'"));
     }
-
-    let numeric = num(v).filter(|_| !matches!(v, Value::Str(_)));
-    let (body, is_number) = match (ty, numeric) {
-        (Some('s'), _) | (None, None) => {
-            if comma || sign != '-' || zero {
-                return bad();
-            }
-            let text = py_str(v);
-            (match precision {
-                Some(p) => text.chars().take(p).collect(),
-                None => text,
-            }, false)
+    if let Some(t) = ty {
+        if !matches!(t, 'd' | 'f' | 'F' | 'e' | 'E' | 'g' | 'G' | '%' | 's') {
+            return Err(format!("the format type '{t}' (available: d, f, e, g, %, s)"));
         }
-        (Some(t @ ('f' | 'e' | '%')), Some(n)) => {
-            let p = precision.unwrap_or(6);
-            let magnitude = n.abs();
-            let digits = match t {
-                'f' if magnitude.is_finite() => format!("{magnitude:.p$}"),
-                '%' if magnitude.is_finite() => format!("{:.p$}%", magnitude * 100.0),
-                'e' if magnitude.is_finite() => {
-                    let text = format!("{magnitude:.p$e}");
-                    let (m, e) = text.split_once('e').unwrap_or((&text, "0"));
-                    let e: i32 = e.parse().unwrap_or(0);
-                    format!("{m}e{}{:02}", if e < 0 { '-' } else { '+' }, e.abs())
-                }
-                _ => if magnitude.is_nan() { "nan".to_string() } else { "inf".to_string() },
-            };
-            let digits = if comma && magnitude.is_finite() && t != 'e' {
-                let (whole, rest) = digits.split_at(digits.find(['.', '%']).unwrap_or(digits.len()));
-                format!("{}{rest}", group_thousands(whole))
-            } else {
-                digits
-            };
-            (signed(n, sign, digits), true)
-        }
-        (Some('d'), Some(n)) => {
-            if n.fract() != 0.0 || precision.is_some() {
-                return err("ValueError: format code 'd' needs a whole number");
-            }
-            let digits = format!("{}", n.abs() as u64);
-            (signed(n, sign, if comma { group_thousands(&digits) } else { digits }), true)
-        }
-        (None, Some(n)) => {
-            if precision.is_some() {
-                return bad();
-            }
-            let text = match v {
-                Value::Bool(_) => return if comma || zero || sign != '-' { bad() } else { Ok(pad(py_str(v), width, fill, align.unwrap_or('<'))) },
-                _ => fmt_num(n.abs()),
-            };
-            let text = if comma && n.fract() == 0.0 { group_thousands(&text) } else if comma { return bad() } else { text };
-            (signed(n, sign, text), true)
-        }
-        (Some(t), _) if matches!(t, 'd' | 'f' | 'e' | '%') => return err(format!("ValueError: unknown format code '{t}' for object of type '{}'", type_name(v))),
-        _ => return bad(),
-    };
-    if zero && is_number && align.is_none() {
-        let len = body.chars().count();
-        if len < width {
-            let (s, digits) = match body.strip_prefix(['-', '+', ' ']) {
-                Some(rest) => (&body[..1], rest),
-                None => ("", body.as_str()),
-            };
-            return Ok(format!("{s}{}{digits}", "0".repeat(width - len)));
-        }
-        return Ok(body);
     }
-    Ok(pad(body, width, fill, align.unwrap_or(if is_number { '>' } else { '<' })))
+    if width > 10_000 || precision.is_some_and(|p| p > 300) {
+        return Err(format!("a width or precision as large as in '{spec}'"));
+    }
+    Ok(Spec { fill, align, sign, zero, width, comma, precision, ty })
 }
 
-fn signed(n: f64, sign: char, digits: String) -> String {
-    if n.is_sign_negative() && !n.is_nan() {
-        format!("-{digits}")
-    } else if sign == '-' {
-        digits
-    } else {
-        format!("{sign}{digits}")
+/// A float with `precision` significant digits and no format type, as
+/// Python writes it: like `g`, but a fixed-point result keeps a digit after
+/// the point, and the exponent form starts one power of ten earlier.
+fn general(x: f64, precision: usize) -> String {
+    let p = precision.max(1);
+    let sci = format!("{:.*e}", p - 1, x);
+    let (mantissa, exp) = sci.split_once('e').unwrap_or((&sci, "0"));
+    let exp: i32 = exp.parse().unwrap_or(0);
+    let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
+    let digits = digits.trim_end_matches('0');
+    let digits = if digits.is_empty() { "0" } else { digits };
+    if exp < -4 || exp >= p as i32 - 1 {
+        let m = if digits.len() > 1 { format!("{}.{}", &digits[..1], &digits[1..]) } else { digits.to_string() };
+        return format!("{m}e{}{:02}", if exp < 0 { '-' } else { '+' }, exp.abs());
     }
+    if exp < 0 {
+        return format!("0.{}{digits}", "0".repeat((-exp - 1) as usize));
+    }
+    let point = exp as usize + 1;
+    if digits.len() <= point {
+        format!("{digits}{}.0", "0".repeat(point - digits.len()))
+    } else {
+        format!("{}.{}", &digits[..point], &digits[point..])
+    }
+}
+
+/// Insert thousands separators into the digits before the point, exponent
+/// or percent sign.
+fn group_integer_part(text: &str) -> String {
+    let end = text.find(|c: char| !c.is_ascii_digit()).unwrap_or(text.len());
+    format!("{}{}", group_thousands(&text[..end]), &text[end..])
 }
 
 fn pad(text: String, width: usize, fill: char, align: char) -> String {
@@ -919,8 +1086,121 @@ fn pad(text: String, width: usize, fill: char, align: char) -> String {
     format!("{}{text}{}", fill.to_string().repeat(left), fill.to_string().repeat(right))
 }
 
+/// Format `v` with an f-string specification.
+pub fn format_spec(v: &Value, spec: &str) -> JsResult<String> {
+    let sp = parse_spec(spec).map_err(|what| JsError::new(format!("ValueError: {what} is not supported")))?;
+    let Some(n) = num(v) else {
+        // Strings; anything else has no format specification in Python.
+        let Value::Str(text) = v else {
+            return type_error(format!("unsupported format string passed to {}.__format__", type_name(v)));
+        };
+        if !matches!(sp.ty, None | Some('s')) {
+            return err(format!("ValueError: Unknown format code '{}' for object of type 'str'", sp.ty.unwrap_or('?')));
+        }
+        if sp.sign != '-' || sp.comma || sp.align == Some('=') {
+            return err("ValueError: sign, ',' and '=' are not allowed in a string format specifier");
+        }
+        let text: String = match sp.precision {
+            Some(p) => text.chars().take(p).collect(),
+            None => text.to_string(),
+        };
+        return Ok(pad(text, sp.width, sp.fill.unwrap_or(if sp.zero { '0' } else { ' ' }), sp.align.unwrap_or('<')));
+    };
+
+    let magnitude = n.abs();
+    let special = if magnitude.is_nan() { Some("nan") } else if magnitude.is_infinite() { Some("inf") } else { None };
+    let p = sp.precision.unwrap_or(6);
+    let (mut body, float_like) = match sp.ty {
+        Some('s') => return err(format!("ValueError: Unknown format code 's' for object of type '{}'", type_name(v))),
+        Some('d') => {
+            if n.fract() != 0.0 || !n.is_finite() {
+                return err("ValueError: Unknown format code 'd' for object of type 'float'");
+            }
+            if sp.precision.is_some() {
+                return err("ValueError: Precision not allowed in integer format specifier");
+            }
+            (format!("{magnitude:.0}"), false)
+        }
+        Some(t @ ('f' | 'F')) => {
+            let text = special.map_or_else(|| format!("{magnitude:.p$}"), String::from);
+            (if t == 'F' { text.to_uppercase() } else { text }, true)
+        }
+        Some(t @ ('e' | 'E')) => {
+            let text = match special {
+                Some(name) => name.to_string(),
+                None => {
+                    let text = format!("{magnitude:.p$e}");
+                    let (m, e) = text.split_once('e').unwrap_or((&text, "0"));
+                    let e: i32 = e.parse().unwrap_or(0);
+                    format!("{m}e{}{:02}", if e < 0 { '-' } else { '+' }, e.abs())
+                }
+            };
+            (if t == 'E' { text.to_uppercase() } else { text }, true)
+        }
+        Some(t @ ('g' | 'G')) => {
+            let text = special.map_or_else(|| crate::numfmt::c_g(magnitude, p.max(1)), String::from);
+            (if t == 'G' { text.to_uppercase() } else { text }, true)
+        }
+        Some('%') => (special.map_or_else(|| format!("{:.p$}%", magnitude * 100.0), |name| format!("{name}%")), true),
+        _ => match (sp.precision, special) {
+            (_, Some(name)) => (name.to_string(), true),
+            (Some(p), None) => (general(magnitude, p), true),
+            (None, None) => (fmt_num(magnitude), n.fract() != 0.0),
+        },
+    };
+    if sp.comma && special.is_none() {
+        body = group_integer_part(&body);
+    }
+    // A whole number has no negative zero; a float keeps its sign.
+    let negative = n < 0.0 || (n == 0.0 && n.is_sign_negative() && float_like);
+    let sign = match (negative, sp.sign) {
+        (true, _) => "-",
+        (false, '+') => "+",
+        (false, ' ') => " ",
+        _ => "",
+    };
+    let fill = sp.fill.unwrap_or(if sp.zero { '0' } else { ' ' });
+    match sp.align.unwrap_or(if sp.zero { '=' } else { '>' }) {
+        '=' => {
+            let used = sign.len() + body.chars().count();
+            if fill == '0' && sp.comma && special.is_none() {
+                // Zeros are part of the number, so they are grouped too.
+                let end = body.find(|c: char| !(c.is_ascii_digit() || c == ',')).unwrap_or(body.len());
+                let (mut whole, rest) = (body[..end].replace(',', ""), body[end..].to_string());
+                while sign.len() + group_thousands(&whole).len() + rest.len() < sp.width {
+                    whole.insert(0, '0');
+                }
+                Ok(format!("{sign}{}{rest}", group_thousands(&whole)))
+            } else {
+                Ok(format!("{sign}{}{body}", fill.to_string().repeat(sp.width.saturating_sub(used))))
+            }
+        }
+        align => Ok(pad(format!("{sign}{body}"), sp.width, fill, align)),
+    }
+}
+
 /// Every method name the front end accepts, so that a misspelt method is
 /// reported when the file is loaded.
+/// The number of arguments a method takes here, over every type that has
+/// it. `None` for a name that is not a method. More arguments than this
+/// (`find(x, start)`) are refused when the file is loaded.
+pub fn method_arguments(name: &str) -> Option<(usize, usize)> {
+    Some(match name {
+        "lower" | "upper" | "isdigit" | "isalpha" | "isalnum" | "isupper" | "islower" | "isspace" | "capitalize" | "title" | "splitlines" => (0, 0),
+        "keys" | "values" | "items" | "reverse" | "copy" | "clear" => (0, 0),
+        "strip" | "lstrip" | "rstrip" => (0, 1),
+        "startswith" | "endswith" | "join" | "find" | "rfind" | "index" | "count" | "zfill" | "removeprefix" | "removesuffix" => (1, 1),
+        "append" | "extend" | "remove" | "update" => (1, 1),
+        "split" | "rsplit" | "pop" => (0, 2),
+        "replace" => (2, 3),
+        "insert" => (2, 2),
+        "get" | "setdefault" => (1, 2),
+        // key and reverse, filled in by the front end
+        "sort" => (2, 2),
+        _ => return None,
+    })
+}
+
 pub const METHODS: &[&str] = &[
     // str
     "lower", "upper", "strip", "lstrip", "rstrip", "startswith", "endswith", "split", "rsplit", "join", "replace", "find", "rfind", "index", "count",
@@ -978,7 +1258,7 @@ fn string_method(s: &Rc<str>, name: &str, args: &[Value]) -> JsResult<Value> {
             let set = strip_set(args, name)?;
             let drop = |c: char| match &set {
                 Some(cs) => cs.contains(&c),
-                None => c.is_whitespace(),
+                None => is_space(c),
             };
             Value::str(match name {
                 "strip" => s.trim_matches(drop),
@@ -996,27 +1276,40 @@ fn string_method(s: &Rc<str>, name: &str, args: &[Value]) -> JsResult<Value> {
         }
         "split" | "rsplit" => {
             n_args(0, 2)?;
+            // A negative limit means no limit.
             let limit = match args.get(1) {
-                Some(v) if !is_none(v) => Some(int_arg(v, name)?).filter(|n| *n >= 0.0).map(|n| n as usize),
-                _ => None,
+                Some(v) => Some(int_arg(v, name)?).filter(|n| *n >= 0.0).map(|n| n as usize),
+                None => None,
             };
             let parts: Vec<String> = match args.first().filter(|v| !is_none(v)) {
-                None => {
-                    // Runs of whitespace separate; leading and trailing ones are dropped.
-                    let mut rest = s.trim_start();
+                // Runs of whitespace separate; leading and trailing ones are dropped.
+                None if name == "split" => {
+                    let mut rest = s.trim_start_matches(is_space);
                     let mut out = Vec::new();
-                    if name == "rsplit" && limit.is_some() {
-                        return unsupported("rsplit() without a separator and with a limit");
-                    }
                     while !rest.is_empty() {
                         if limit.is_some_and(|l| out.len() >= l) {
-                            out.push(rest.trim_end().to_string());
+                            out.push(rest.to_string());
                             break;
                         }
-                        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+                        let end = rest.find(is_space).unwrap_or(rest.len());
                         out.push(rest[..end].to_string());
-                        rest = rest[end..].trim_start();
+                        rest = rest[end..].trim_start_matches(is_space);
                     }
+                    out
+                }
+                None => {
+                    let mut rest = s.trim_end_matches(is_space);
+                    let mut out = Vec::new();
+                    while !rest.is_empty() {
+                        if limit.is_some_and(|l| out.len() >= l) {
+                            out.push(rest.to_string());
+                            break;
+                        }
+                        let start = rest.char_indices().rev().find(|(_, c)| is_space(*c)).map_or(0, |(i, c)| i + c.len_utf8());
+                        out.push(rest[start..].to_string());
+                        rest = rest[..start].trim_end_matches(is_space);
+                    }
+                    out.reverse();
                     out
                 }
                 Some(sep) => {
@@ -1039,7 +1332,29 @@ fn string_method(s: &Rc<str>, name: &str, args: &[Value]) -> JsResult<Value> {
         }
         "splitlines" => {
             n_args(0, 0)?;
-            Value::array(s.lines().map(Value::str).collect())
+            // Python's line boundaries; \r\n counts as one.
+            let boundary = |c: char| matches!(c, '\n' | '\r' | '\x0b' | '\x0c' | '\x1c' | '\x1d' | '\x1e' | '\u{85}' | '\u{2028}' | '\u{2029}');
+            let mut lines = Vec::new();
+            let mut line = String::new();
+            let mut ended = true;
+            let mut cs = s.chars().peekable();
+            while let Some(c) = cs.next() {
+                if boundary(c) {
+                    if c == '\r' && cs.peek() == Some(&'\n') {
+                        cs.next();
+                    }
+                    lines.push(Value::str(&line));
+                    line.clear();
+                    ended = true;
+                } else {
+                    line.push(c);
+                    ended = false;
+                }
+            }
+            if !ended {
+                lines.push(Value::str(&line));
+            }
+            Value::array(lines)
         }
         "join" => {
             n_args(1, 1)?;
@@ -1053,19 +1368,28 @@ fn string_method(s: &Rc<str>, name: &str, args: &[Value]) -> JsResult<Value> {
                     out.push_str(s);
                 }
                 out.push_str(piece);
+                if out.len() as f64 > MAX_STR {
+                    return memory_error("string");
+                }
             }
             Value::str(&out)
         }
         "replace" => {
             n_args(2, 3)?;
             let (old, new) = (str_arg(&args[0], name)?, str_arg(&args[1], name)?);
-            match args.get(2).filter(|v| !is_none(v)) {
-                Some(count) => {
-                    let count = int_arg(count, name)?;
-                    Value::str(&if count < 0.0 { s.replace(old, new) } else { s.replacen(old, new, count as usize) })
-                }
-                None => Value::str(&s.replace(old, new)),
+            let limit = match args.get(2) {
+                Some(count) => Some(int_arg(count, name)?).filter(|c| *c >= 0.0).map(|c| c as usize),
+                None => None,
+            };
+            let matches = if old.is_empty() { s.chars().count() + 1 } else { s.matches(old).count() };
+            let replaced = limit.map_or(matches, |l| l.min(matches));
+            if (s.len() + replaced * new.len()) as f64 > MAX_STR {
+                return memory_error("string");
             }
+            Value::str(&match limit {
+                Some(l) => s.replacen(old, new, l),
+                None => s.replace(old, new),
+            })
         }
         "find" | "rfind" | "index" => {
             n_args(1, 1)?;
@@ -1085,7 +1409,7 @@ fn string_method(s: &Rc<str>, name: &str, args: &[Value]) -> JsResult<Value> {
         "isdigit" => all(|c| c.is_ascii_digit()),
         "isalpha" => all(char::is_alphabetic),
         "isalnum" => all(char::is_alphanumeric),
-        "isspace" => all(char::is_whitespace),
+        "isspace" => all(is_space),
         "isupper" => Value::Bool(s.chars().any(char::is_uppercase) && !s.chars().any(char::is_lowercase)),
         "islower" => Value::Bool(s.chars().any(char::is_lowercase) && !s.chars().any(char::is_uppercase)),
         "capitalize" => {
@@ -1111,7 +1435,11 @@ fn string_method(s: &Rc<str>, name: &str, args: &[Value]) -> JsResult<Value> {
         }
         "zfill" => {
             n_args(1, 1)?;
-            let width = int_arg(&args[0], name)?.max(0.0) as usize;
+            let width = int_arg(&args[0], name)?.max(0.0);
+            if width > MAX_STR {
+                return memory_error("string");
+            }
+            let width = width as usize;
             let len = s.chars().count();
             if len >= width {
                 Value::Str(s.clone())
@@ -1142,12 +1470,18 @@ fn list_method(engine: &mut Engine, list: &ArrayRef, name: &str, args: &[Value],
     Ok(match name {
         "append" => {
             n_args(1, 1)?;
+            if list.borrow().len() as f64 >= MAX_LIST {
+                return memory_error("list");
+            }
             list.borrow_mut().push(args[0].clone());
             Value::Null
         }
         "extend" => {
             n_args(1, 1)?;
             let extra = iterate(&args[0])?;
+            if (list.borrow().len() + extra.len()) as f64 > MAX_LIST {
+                return memory_error("list");
+            }
             list.borrow_mut().extend(extra);
             Value::Null
         }

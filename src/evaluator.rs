@@ -843,7 +843,7 @@ impl Evaluator {
                 Err(e) => {
                     // Upstream passes the variant when the INFO expression errors.
                     eprintln!("[slivar] error evaluating info expression (this can happen if a field is missing):");
-                    eprintln!("error from duktape: {e} for expression:{}\n", program.source);
+                    eprintln!("error from {}: {e} for expression:{}\n", if self.lang == crate::engine::Lang::Py { "python" } else { "duktape" }, program.source);
                 }
             }
         }
@@ -856,11 +856,12 @@ impl Evaluator {
         }
         Self::prepare_allele_balance(host.pv, host.rec);
         let ids = |idx: &[usize]| -> Vec<String> { idx.iter().map(|&i| shared.samples[i].id.clone()).collect() };
+        let python = self.lang == crate::engine::Lang::Py;
         let warn = |e: &dyn std::fmt::Display, source: &str, host: &VariantHost, nerrors: &mut usize| {
             *nerrors += 1;
             if *nerrors < 10 {
-                eprintln!("[slivar] javascript error. this can some times happen when a field is missing.");
-                eprintln!("error from duktape: {e} for expression:{source}\n");
+                eprintln!("[slivar] {} error. this can some times happen when a field is missing.", if python { "python" } else { "javascript" });
+                eprintln!("error from {}: {e} for expression:{source}\n", if python { "python" } else { "duktape" });
                 eprintln!("[slivar] occured with variant:{}:{}", String::from_utf8_lossy(&host.rec.id()), host.rec.pos() + 1);
                 eprintln!("[slivar] continuing execution.");
             }

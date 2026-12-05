@@ -82,6 +82,14 @@ fn unsupported_python_is_refused_at_load_time() {
         ("def f(xs):\n    return {x: 1 for x in xs}\n", "line 2", "dictionary comprehensions"),
         ("def f(x):\n    return math.sqrt(x)\n", "line 2", "import math"),
         ("def f(x):\n  if x:\n    return 1\n   return 2\n", "line 4", "syntax error"),
+        ("def f(x):\n    return f\"{x:x}\"\n", "line 2", "format type 'x'"),
+        ("def f(x):\n    return \"%d\" % x\n", "line 2", "string formatting"),
+        ("def f(s):\n    return s.find(\"a\", 2)\n", "line 2", ".find() with 2 arguments"),
+        ("def f(xs):\n    return sorted(xs, key=str.lower)\n", "line 2", "str.lower"),
+        ("def f(x):\n    return parseInt(x)\n", "line 2", "JavaScript"),
+        ("def f(e):\n    raise e\n", "line 2", "raise"),
+        ("def dict():\n    return 5\n", "line 1", "built-in"),
+        ("def filter(x):\n    return x\n", "line 1", "built-in"),
     ];
     for (i, (source, line, what)) in cases.iter().enumerate() {
         let path = dir.join(format!("case{i}.py"));
@@ -92,6 +100,23 @@ fn unsupported_python_is_refused_at_load_time() {
         assert!(stderr.contains(line) && stderr.contains(what), "source:\n{source}\nmessage: {stderr}");
     }
     let _ = fs::remove_dir_all(&dir);
+}
+
+/// Sizes are bounded: an absurd request is an error, not an abort.
+#[test]
+fn runaway_sizes_are_errors() {
+    for (expression, what) in [
+        ("'a' * 10 ** 18", "MemoryError"),
+        ("[0] * 10 ** 18", "MemoryError"),
+        ("'a'.zfill(10 ** 12)", "MemoryError"),
+        ("list(range(10 ** 12))", "MemoryError"),
+        ("too_deep(0)", "RecursionError"),
+        ("cyclic() == cyclic()", "RecursionError"),
+    ] {
+        let (code, out, stderr) = eval(&["--py", "tests/python/functions.py", expression]);
+        assert_eq!(code, 0, "{expression}: {stderr}");
+        assert!(out[0].starts_with(&format!("ERROR: {what}")), "{expression}: {out:?}");
+    }
 }
 
 /// The shipped Python functions are also valid CPython and load in slivar-rs.

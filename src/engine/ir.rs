@@ -46,6 +46,8 @@ pub enum PyOp {
     Add,
     /// `+=`: extends a list in place, otherwise the same as `Add`.
     IAdd,
+    /// `*=`: repeats a list in place, otherwise the same as `Mul`.
+    IMul,
     Sub,
     Mul,
     Div,

@@ -63,6 +63,23 @@ fn rejected_builtin(name: &str) -> Option<&'static str> {
     })
 }
 
+/// Globals the JavaScript side defines. Python code must not reach them: in
+/// Python they would be a NameError.
+const JS_GLOBALS: &[&str] = &["debug", "parseFloat", "parseInt", "isNaN", "isFinite", "Number", "String", "Boolean", "Error", "Array", "Object", "Math"];
+
+/// Exception classes `raise` accepts.
+const EXCEPTIONS: &[&str] = &[
+    "Exception", "ValueError", "TypeError", "KeyError", "IndexError", "RuntimeError", "AssertionError", "ArithmeticError", "ZeroDivisionError",
+    "OverflowError", "LookupError", "NotImplementedError", "AttributeError", "NameError",
+];
+
+/// Names of Python types whose attributes (`str.lower`) are not available.
+const TYPE_NAMES: &[&str] = &["str", "int", "float", "bool", "list", "tuple", "dict", "set", "object"];
+
+/// Expressions may nest this deep; deeper ones are refused rather than
+/// risking the stack.
+const MAX_NESTING: usize = 2000;
+
 fn math_function(name: &str) -> Option<PyMath> {
     use PyMath::*;
     Some(match name {
@@ -115,6 +132,8 @@ struct Lowerer<'g, 's> {
     scopes: Vec<Scope>,
     /// `import math` was seen (always true for command-line expressions).
     math: bool,
+    /// Current nesting of the expression being lowered.
+    depth: usize,
 }
 
 fn syntax_error(source: &str, e: &rustpython_parser::ParseError) -> String {
@@ -127,7 +146,7 @@ fn syntax_error(source: &str, e: &rustpython_parser::ParseError) -> String {
 pub fn parse_expression(source: &str, globals: &mut Globals) -> Res<Program> {
     let text = source.trim();
     let tree = ast::Expr::parse(text, "<expression>").map_err(|e| format!("{}\nexpression was:'{source}'", syntax_error(text, &e)))?;
-    let mut lw = Lowerer { globals, source: text, scopes: Vec::new(), math: true };
+    let mut lw = Lowerer { globals, source: text, scopes: Vec::new(), math: true, depth: 0 };
     let e = lw.expr(&tree)?;
     Ok(Program { body: vec![Stmt::Expr(e)], source: source.to_string() })
 }
@@ -135,7 +154,7 @@ pub fn parse_expression(source: &str, globals: &mut Globals) -> Res<Program> {
 /// Parse a functions file.
 pub fn parse_module(source: &str, globals: &mut Globals) -> Res<Program> {
     let tree = ast::Suite::parse(source, "<functions file>").map_err(|e| syntax_error(source, &e))?;
-    let mut lw = Lowerer { globals, source, scopes: Vec::new(), math: false };
+    let mut lw = Lowerer { globals, source, scopes: Vec::new(), math: false, depth: 0 };
     let mut body = Vec::new();
     for s in &tree {
         lw.stmt(s, &mut body)?;
@@ -217,7 +236,7 @@ impl Lowerer<'_, '_> {
 
     /// Where a name is stored when assigned: the current function, or a global at module level.
     fn store(&mut self, name: &str, node: &impl Ranged) -> Res<VarRef> {
-        if builtin(name).is_some() || name == "math" {
+        if builtin(name).is_some() || rejected_builtin(name).is_some() || matches!(name, "math" | "dict") || JS_GLOBALS.contains(&name) || EXCEPTIONS.contains(&name) {
             return self.unsupported(&format!("'{name}' is a built-in name and cannot be redefined"), node);
         }
         Ok(match self.scopes.last_mut() {
@@ -385,6 +404,7 @@ impl Lowerer<'_, '_> {
             ast::Stmt::AugAssign(a) => {
                 let op = match self.binary_op(&a.op, s)? {
                     PyOp::Add => PyOp::IAdd,
+                    PyOp::Mul => PyOp::IMul,
                     other => other,
                 };
                 let value = self.expr(&a.value)?;
@@ -451,14 +471,16 @@ impl Lowerer<'_, '_> {
                 if r.cause.is_some() {
                     return self.unsupported("'raise ... from ...'", s);
                 }
+                let form = "this form of 'raise' (use `raise ValueError(\"message\")` with a built-in exception)";
+                let class = |n: &ast::ExprName| EXCEPTIONS.contains(&n.id.as_str()) && self.local(n.id.as_str()).is_none();
                 let message = match r.exc.as_deref() {
-                    Some(ast::Expr::Name(n)) => Expr::Str(Rc::from(n.id.as_str())),
+                    Some(ast::Expr::Name(n)) if class(n) => Expr::Str(Rc::from(n.id.as_str())),
                     Some(ast::Expr::Call(c)) => match (&*c.func, c.args.as_slice(), c.keywords.is_empty()) {
-                        (ast::Expr::Name(n), [], true) => Expr::Str(Rc::from(n.id.as_str())),
-                        (ast::Expr::Name(n), [arg], true) => Expr::Py(PyOp::Concat, vec![Expr::Str(Rc::from(format!("{}: ", n.id))), self.expr(arg)?]),
-                        _ => return self.unsupported("this form of 'raise' (use `raise ValueError(\"message\")`)", s),
+                        (ast::Expr::Name(n), [], true) if class(n) => Expr::Str(Rc::from(n.id.as_str())),
+                        (ast::Expr::Name(n), [arg], true) if class(n) => Expr::Py(PyOp::Concat, vec![Expr::Str(Rc::from(format!("{}: ", n.id))), self.expr(arg)?]),
+                        _ => return self.unsupported(form, s),
                     },
-                    _ => return self.unsupported("this form of 'raise' (use `raise ValueError(\"message\")`)", s),
+                    _ => return self.unsupported(form, s),
                 };
                 out.push(Stmt::Throw(message));
             }
@@ -508,7 +530,11 @@ impl Lowerer<'_, '_> {
         if generators.iter().any(|g| g.is_async) {
             return self.unsupported("async comprehensions", node);
         }
+        // As in Python, the first iterable belongs to the enclosing scope
+        // (`[x for x in x]` reads the outer x); it is passed in as an argument.
+        let first = Expr::Py(PyOp::Iter, vec![self.expr(&generators[0].iter)?]);
         let mut scope = Scope::default();
+        scope.add("$first");
         let mut names = Vec::new();
         for g in generators {
             let target = ast::Stmt::Assign(ast::StmtAssign { range: g.target.range(), targets: vec![g.target.clone()], value: Box::new(g.target.clone()), type_comment: None });
@@ -521,16 +547,16 @@ impl Lowerer<'_, '_> {
         let result = self.comprehension_body(mode, elt, generators);
         let scope = self.scopes.pop().expect("scope pushed above");
         let body = result?;
-        let def = FuncDef { name: Rc::from("<comprehension>"), n_params: 0, n_slots: usize::from(scope.n), body, arity: Some((0, 0)) };
-        Ok(Expr::Call(Box::new(Expr::Function(Rc::new(def))), Vec::new()))
+        let def = FuncDef { name: Rc::from("<comprehension>"), n_params: 1, n_slots: usize::from(scope.n), body, arity: Some((1, 1)) };
+        Ok(Expr::Call(Box::new(Expr::Function(Rc::new(def))), vec![first]))
     }
 
     fn comprehension_body(&mut self, mode: Collect, elt: &ast::Expr, generators: &[ast::Comprehension]) -> Res<Vec<Stmt>> {
         let acc = self.temp();
         // Loops are built from the innermost outwards.
         let mut loops: Vec<(VarRef, Expr, Vec<Stmt>, Vec<Expr>)> = Vec::new();
-        for g in generators {
-            let iter = Expr::Py(PyOp::Iter, vec![self.expr(&g.iter)?]);
+        for (i, g) in generators.iter().enumerate() {
+            let iter = if i == 0 { Expr::Var(VarRef::Local { depth: 0, slot: 0 }) } else { Expr::Py(PyOp::Iter, vec![self.expr(&g.iter)?]) };
             let mut prefix = Vec::new();
             let var = match &g.target {
                 ast::Expr::Name(n) => self.store(n.id.as_str(), n)?,
@@ -612,6 +638,12 @@ impl Lowerer<'_, '_> {
                 if let Some(hint) = rejected_builtin(name) {
                     return self.unsupported(&format!("{name}(): {hint}"), c);
                 }
+                if JS_GLOBALS.contains(&name) {
+                    return self.unsupported(&format!("'{name}', which belongs to JavaScript"), c);
+                }
+                if EXCEPTIONS.contains(&name) {
+                    return self.unsupported("an exception outside 'raise'", c);
+                }
                 self.keyword(c, &[])?;
                 Ok(Expr::Call(Box::new(Expr::PyGlobal(self.globals.slot(name))), self.exprs(&c.args)?))
             }
@@ -629,6 +661,9 @@ impl Lowerer<'_, '_> {
                 }
                 if !METHODS.contains(&attr) {
                     return self.unsupported(&format!("the method .{attr}()"), c);
+                }
+                if matches!(&*a.value, ast::Expr::Name(n) if TYPE_NAMES.contains(&n.id.as_str()) && self.local(n.id.as_str()).is_none()) {
+                    return self.unsupported("a method called on a type (call it on the value: s.lower())", c);
                 }
                 let obj = self.expr(&a.value)?;
                 let args = match attr {
@@ -664,6 +699,12 @@ impl Lowerer<'_, '_> {
                         self.exprs(&c.args)?
                     }
                 };
+                if let Some((min, max)) = super::pyrt::method_arguments(attr) {
+                    if args.len() < min || args.len() > max {
+                        let expected = if min == max { format!("{max}") } else { format!("{min} to {max}") };
+                        return self.unsupported(&format!(".{attr}() with {} arguments (it takes {expected} here)", args.len()), c);
+                    }
+                }
                 Ok(Expr::PyMethod(Box::new(obj), Rc::from(attr), args))
             }
             other => {
@@ -748,6 +789,16 @@ impl Lowerer<'_, '_> {
     }
 
     fn expr(&mut self, e: &ast::Expr) -> Res<Expr> {
+        self.depth += 1;
+        if self.depth > MAX_NESTING {
+            return self.unsupported("an expression nested this deep", e);
+        }
+        let result = self.expr_inner(e);
+        self.depth -= 1;
+        result
+    }
+
+    fn expr_inner(&mut self, e: &ast::Expr) -> Res<Expr> {
         Ok(match e {
             ast::Expr::Constant(c) => match &c.value {
                 ast::Constant::None => Expr::Null,
@@ -784,9 +835,18 @@ impl Lowerer<'_, '_> {
                 if name == "math" {
                     return self.unsupported("the math module as a value", e);
                 }
+                if JS_GLOBALS.contains(&name) {
+                    return self.unsupported(&format!("'{name}', which belongs to JavaScript"), e);
+                }
+                if EXCEPTIONS.contains(&name) {
+                    return self.unsupported("an exception class as a value", e);
+                }
                 Expr::PyGlobal(self.globals.slot(name))
             }
             ast::Expr::BoolOp(b) => {
+                if b.values.len() > MAX_NESTING {
+                    return self.unsupported("an and/or chain this long", e);
+                }
                 let mut values = self.exprs(&b.values)?;
                 let mut out = values.pop().expect("a boolean operation has operands");
                 while let Some(left) = values.pop() {
@@ -801,7 +861,8 @@ impl Lowerer<'_, '_> {
                 let operand = self.expr(&u.operand)?;
                 match (&u.op, operand) {
                     (ast::UnaryOp::Not, x) => Expr::Py(PyOp::Not, vec![x]),
-                    (ast::UnaryOp::USub, Expr::Num(n)) => Expr::Num(-n),
+                    // An integer has no negative zero.
+                    (ast::UnaryOp::USub, Expr::Num(n)) => Expr::Num(if n == 0.0 && matches!(&*u.operand, ast::Expr::Constant(c) if matches!(c.value, ast::Constant::Int(_))) { 0.0 } else { -n }),
                     (ast::UnaryOp::USub, x) => Expr::Py(PyOp::Neg, vec![x]),
                     (ast::UnaryOp::UAdd, x) => Expr::Py(PyOp::Pos, vec![x]),
                     (ast::UnaryOp::Invert, _) => return self.unsupported("the ~ operator", e),
@@ -809,6 +870,9 @@ impl Lowerer<'_, '_> {
             }
             ast::Expr::BinOp(b) => {
                 let op = self.binary_op(&b.op, e)?;
+                if op == PyOp::Mod && matches!(&*b.left, ast::Expr::JoinedStr(_) | ast::Expr::Constant(ast::ExprConstant { value: ast::Constant::Str(_), .. })) {
+                    return self.unsupported("'%' string formatting (use an f-string)", e);
+                }
                 Expr::Py(op, vec![self.expr(&b.left)?, self.expr(&b.right)?])
             }
             ast::Expr::Compare(c) => {
@@ -817,11 +881,20 @@ impl Lowerer<'_, '_> {
                     let r = self.expr(right)?;
                     return self.compare(op, left, right, r, e);
                 }
+                if c.ops.len() > MAX_NESTING {
+                    return self.unsupported("a comparison chain this long", e);
+                }
                 // a < b < c: each middle operand is evaluated once.
                 let mut parts = Vec::new();
                 let mut left = left;
                 for (i, (op, right)) in c.ops.iter().zip(&c.comparators).enumerate() {
                     let r = self.expr(right)?;
+                    if matches!(op, ast::CmpOp::Is | ast::CmpOp::IsNot) {
+                        // The right side is the constant None: nothing to keep.
+                        parts.push(self.compare(op, left, right, r, e)?);
+                        left = Expr::Null;
+                        continue;
+                    }
                     if i + 1 < c.ops.len() {
                         let tmp = self.temp();
                         parts.push(self.compare(op, left, right, assign(tmp, r), e)?);
@@ -876,6 +949,9 @@ impl Lowerer<'_, '_> {
                         "nan" => f64::NAN,
                         other => return self.unsupported(&format!("math.{other}"), e),
                     }));
+                }
+                if matches!(&*a.value, ast::Expr::Name(n) if TYPE_NAMES.contains(&n.id.as_str()) && self.local(n.id.as_str()).is_none()) {
+                    return self.unsupported(&format!("{}.{} (use a lambda)", match &*a.value { ast::Expr::Name(n) => n.id.as_str(), _ => "" }, a.attr), e);
                 }
                 Expr::PyAttr(Box::new(self.expr(&a.value)?), Rc::from(a.attr.as_str()))
             }
@@ -939,6 +1015,11 @@ impl Lowerer<'_, '_> {
             },
             Some(_) => return self.unsupported("this format specification", node),
         };
+        if let Some(s) = &spec {
+            if let Err(what) = super::pyrt::parse_spec(s) {
+                return self.unsupported(&what, node);
+            }
+        }
         Ok(match spec {
             Some(s) if !s.is_empty() => Expr::PyFormat(Box::new(value), Rc::from(s.as_str())),
             _ => Expr::Py(PyOp::Str, vec![value]),

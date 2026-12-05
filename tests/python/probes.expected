@@ -333,3 +333,90 @@ ERROR: TypeError
 ERROR: TypeError
 2
 1
+[True, [2]]
+[False, [2]]
+[False, [1, 2, 3, 0]]
+[True, [1, 2]]
+[False, [1, 2]]
+[0, 2, [0, 2]]
+[True, [1, 2, 3]]
+[False, False, False, False, True]
+[True, True, False, False]
+[True, False]
+[[[1, 2], [1, 2]], [2, 4], ['A', 'B'], [1, 3, 5], [3, True, True]]
+[1, 2, 3]
+[1, 3]
+ERROR: RecursionError
+ERROR: RecursionError
+['[1, [...]]', '[1, [...]]']
+ERROR: RecursionError
+ERROR: RecursionError
+[[1, 1, 1], [1, 1, 1], [1, 2], [1, 2], 'ss', 's']
+ERROR: RecursionError
+ERROR: MemoryError
+ERROR: MemoryError
+[[], '', [], []]
+ERROR: MemoryError
+[2000, 2000]
+[['a', 'b  c  '], ['pad  '], ['a', 'b', 'c '], ['a', 'b', 'c']]
+[['a b', 'c'], ['  a b', 'c'], ['a', 'b', 'c'], ['a b c'], ['a']]
+[['a', 'b', 'c', 'd'], ['a'], [''], [], ['a', '', 'b'], ['a', 'b']]
+[['a', 'b'], 'x', True]
+[0, 1230, -1200, 0]
+[0, 0, 0, 0, 0]
+[inf, inf, 1, 1]
+ERROR: OverflowError
+ERROR: ZeroDivisionError
+ERROR: ZeroDivisionError
+[900719925474099.2, 643371375338642.2, 0.3, 3.3000000000000003, 5e-324, 1.7976931348623157e+308, 2.5e-05, 123456789012345.6]
+ERROR: ValueError
+ERROR: ValueError
+ERROR: ValueError
+ERROR: ValueError
+[10.5, 10000000000, 10]
+ERROR: ValueError
+ERROR: ValueError
+ERROR: TypeError
+ERROR: TypeError
+['a;b', ['a', 'b', 'c']]
+ERROR: TypeError
+ERROR: KeyError
+['000,000.12', '00001.500000', '0,001', '00,001', '0,001', '-00,001,234,567', '00,001,234.5']
+['    1', '0', '1', '1.0', '  1|']
+ERROR: ValueError
+['inf%', 'nan%', '    -inf|', '+inf', '00nan']
+['+1e+22', '1,234.5', '1,234,567.25', '0.5', '1e-07']
+['100000000000000000000', '18,446,744,073,709,551,616']
+['+0', '    0|', '0.0', '0', '-0.0', '-0.0']
+['0.5', '1234.57', '1e+02', '12.5', '1.2e-05', '1.2e+05', '6e+00', '0.2']
+['1234.57', '1.234e-05', '1e+10', '1.23e+08', '0.5', '1E-10', '2', '1,234.5']
+['3.141590E+00', '3.14', 'INF', '1.0E-10']
+'    42|-   42|+   42|****42|-0004.50'
+'a0000|0000a|0ab00'
+ERROR: ValueError
+ERROR: ValueError
+ERROR: ValueError
+ERROR: TypeError
+ERROR: TypeError
+'5'
+'101'
+'5'
+'5'
+'5'
+ERROR: ValueError
+ERROR: ValueError
+['\xa0', '\x7f', '\u200b', 'café', "'\\xa0'", "['\\x85']"]
+1
+1
+True
+2
+['a\n', 'b']
+ERROR: TypeError
+['A', 'b']
+'A'
+ERROR: NameError
+ERROR: NameError
+ERROR: NameError
+ERROR: TypeError
+<function>
+'5 items'

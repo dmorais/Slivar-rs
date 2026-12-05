@@ -345,3 +345,91 @@ math.sin(0)
 "abc".encode()
 [1, 2].__len__()
 1 .real
+# ---- from the M6 review ----
+(lambda log: [1 < tick(log, 2) < 3, log])([])
+(lambda log: [3 < tick(log, 2) < tick(log, 9), log])([])
+(lambda log: [tick(log, 1) < tick(log, 2) < tick(log, 3) < tick(log, 0) < tick(log, 9), log])([])
+(lambda log: [any(tick(log, x) > 1 for x in [1, 2, 3]), log])([])
+(lambda log: [all(tick(log, x) < 2 for x in [1, 2, 3]), log])([])
+(lambda log: [tick(log, 0) and tick(log, 1), tick(log, 2) or tick(log, 3), log])([])
+(lambda log: [any([tick(log, x) > 1 for x in [1, 2, 3]]), log])([])
+0 is None, "" is None, [] is None, False is None, 0.0 is not None
+None is None == None, None is None is None, 1 is not None is not None, None is not None == None
+1 < 2 is not None, (1 < 2) is None
+comp_outer([1, 2]), comp_same([1, 2]), comp_split("a,b"), comp_range(6), gen_same([1, 2])
+[x for x in [[1, 2], [3]] for x in x]
+[y for x in [[1, 2], [3]] for y in x if y != 2]
+cyclic()
+cyclic_dict()
+str(cyclic()), f"{cyclic()}"
+cyclic() == cyclic()
+cyclic() < cyclic()
+in_place(3)
+too_deep(0)
+"a" * 10 ** 18
+[0] * 10 ** 18
+[] * 2 ** 53, "" * 10 ** 18, [1] * 0, [1] * -5
+"a".zfill(10 ** 10)
+len("ab" * 1000), len([1, 2] * 1000)
+"a b  c  ".split(None, 1), "  pad  ".split(maxsplit=0), " a  b c ".split(None, 2), "a b c".split(None, -1)
+"a b  c  ".rsplit(None, 1), "  a b c".rsplit(None, 1), "a b c".rsplit(), "a b c".rsplit(None, 0), " a ".rsplit(None, 5)
+"a\rb\nc\r\nd".splitlines(), "a\n".splitlines(), "\n".splitlines(), "".splitlines(), "a\n\nb".splitlines(), "a\x0cb".splitlines()
+"a\x1cb".split(), " \x1f x \x1f ".strip(), "\x1c".isspace()
+round(5, -400), round(1234.5, -1), round(-1250, -2), round(0.5, -1)
+round(-0.4), int(-0.5), int(), float(), int(-0.0)
+0.0 ** -math.inf, (-math.inf) ** 0.5, math.inf ** 0, 0 ** 0
+math.pow(2, 1024)
+math.log(1, 1)
+math.log(8, 1)
+2 ** 53 / 10, 4503599627370496 / 7, 0.3, 1.1 * 3, 5e-324, 1.7976931348623157e308, 2.5e-5, 123456789012345.6
+float("1_.5")
+float("_1")
+float("1__0")
+float("1e_5")
+float("1_0.5"), float("1e1_0"), int("1_0")
+int("_1")
+int("1_")
+"x".replace("a", "b", None)
+"x".split(",", None)
+"a,b".replace(",", ";", -1), "a,b,c".split(",", -1)
+LIMITS[[1]]
+LIMITS[1]
+f"{0.125:010,.2f}", f"{1.5:>012,f}", f"{1:05,}", f"{1:06,}", f"{1:04,}", f"{-1234567:015,}", f"{1234.5:012,.1f}"
+f"{True:5}", f"{False:^}", f"{True:d}", f"{True:.1f}", f"{True:>3}|"
+f"{True:s}"
+f"{float('inf'):.1%}", f"{float('nan'):.0%}", f"{float('-inf'):8.2f}|", f"{float('inf'):+e}", f"{float('nan'):05.1f}"
+f"{1e22:+,}", f"{1234.5:,}", f"{1234567.25:,}", f"{0.5:,}", f"{1e-7:,}"
+f"{10 ** 20:d}", f"{2 ** 64:,d}"
+f"{-0:+}", f"{-0:5}|", f"{int(-0.5):.1f}", f"{round(-0.4):d}", f"{-0.0:.1f}", f"{-0.001:.1f}"
+f"{0.5:.3}", f"{1234.5678:.6}", f"{100.5:.3}", f"{12.5:.3}", f"{0.00001234:.2}", f"{123456.5:.2}", f"{5.5:.1}", f"{0.25:.1}"
+f"{1234.5678:g}", f"{0.00001234:g}", f"{1e10:g}", f"{123456789.5:.3g}", f"{0.5:G}", f"{1e-10:G}", f"{2.5:.0g}", f"{1234.5:,g}"
+f"{3.14159:E}", f"{3.14159:.2F}", f"{float('inf'):F}", f"{1e-10:.1E}"
+f"{42:=6}|{-42:=6}|{42:=+6}|{42:*=6}|{-4.5:0=8.2f}"
+f"{'a':05}|{'a':>05}|{'ab':^05}"
+f"{'a':=5}"
+f"{'a':+}"
+f"{'a':,}"
+f"{None:5}"
+f"{[1]:5}"
+f"{5:x}"
+f"{5:b}"
+f"{5:n}"
+f"{5:_}"
+f"{5:#d}"
+f"{1.5:.2s}"
+f"{'abc':.2f}"
+"\xa0", "\x7f", "\u200b", "caf\xe9", f"{'\xa0'!r}", str(["\x85"])
+"abc".find("b", 1)
+"abc".count("b", 1)
+"abc".startswith("b", 1)
+[1, 2, 1].index(1, 1)
+"a\nb".splitlines(True)
+"a".upper(1)
+sorted(["b", "A"], key=str.lower)
+str.upper("a")
+parseInt("3")
+String(5)
+Math
+ValueError("x")
+ValueError
+"%d items" % 5

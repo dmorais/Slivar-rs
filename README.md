@@ -40,11 +40,13 @@ Checked against upstream slivar 0.3.4:
   the two text entries that hold a version and a date. Upstream reads them
   and produces identical annotations.
 
-- Python: 335 expressions give the same result as CPython 3.13, apart from
-  46 that are refused or differ on purpose
+- Python: 422 expressions give the same result as CPython 3.13, apart from
+  66 that are refused or differ on purpose
   (`tests/python/probes-known-differences.txt`), and 52 `expr` runs written
   in Python select exactly the variants upstream selects with the equivalent
-  JavaScript (`tests/golden/py-cases.txt`).
+  JavaScript (`tests/golden/py-cases.txt`). An independent reviewer compared
+  about 150,000 further expressions and 16,000 generated function calls with
+  CPython; what that found is fixed or listed under "Python functions".
 
 Not implemented yet: a fallback JavaScript engine for syntax the native one
 refuses, and a Rust-source back end.
@@ -96,14 +98,15 @@ and `--py` can be given together; the functions of both are visible to each
 other. `slivar-rs eval --py functions.py 'expression' ...` evaluates
 expressions without a VCF, to try a functions file out.
 
-Only the part of Python that converts cleanly is accepted. Anything else is
-refused when the file is loaded, with the line number and a hint, before any
-variant is read.
+Only the part of Python that converts cleanly is accepted. Anything else that
+can be recognised in the source is refused when the file is loaded, with the
+line number and a hint, before any variant is read.
 
 Accepted:
 
 - `def` with `return`, default values that are constants, type annotations
-  (ignored), nested functions, closures, `lambda`, recursion
+  (ignored), nested functions, closures, `lambda`, recursion (up to 1,000
+  calls deep)
 - assignment, including `a, b = b, a`, `x[i] = v`, `d["k"] = v` and `+=` and
   its relatives
 - `if`/`elif`/`else`, `for` over lists, strings, dictionaries, `range`,
@@ -114,43 +117,92 @@ Accepted:
   division by zero is an error)
 - lists and tuples, indexing with negative positions, slices without a step,
   list comprehensions, and generator expressions as the argument of `any`,
-  `all`, `sum`, `min`, `max`, `sorted`, `list` or `join`
-- dictionaries with string keys
-- f-strings with `!r`, `!s` and the format types `d`, `f`, `e`, `%`, `s`
-- string methods (`lower`, `upper`, `strip`, `split`, `join`, `replace`,
-  `startswith`, `endswith`, `find`, `count`, `isdigit` and others), list
-  methods (`append`, `extend`, `pop`, `sort`, ...), dictionary methods (`get`,
-  `keys`, `values`, `items`, ...)
+  `all`, `sum`, `min`, `max`, `sorted`, `list`, `len`, `join` or `extend`
+- dictionaries with string keys, written as `{"key": value}` literals
+- f-strings with `!r`, `!s`, fill, alignment, sign, width, `,` and the
+  format types `d`, `f`, `e`, `g`, `%`, `s`
+- string methods: `lower`, `upper`, `strip`, `lstrip`, `rstrip`, `split`,
+  `rsplit`, `splitlines`, `join`, `replace`, `startswith`, `endswith`, `find`,
+  `rfind`, `index`, `count`, `isdigit`, `isalpha`, `isalnum`, `isupper`,
+  `islower`, `isspace`, `capitalize`, `title`, `zfill`, `removeprefix`,
+  `removesuffix`
+- list methods: `append`, `extend`, `insert`, `pop`, `remove`, `index`,
+  `count`, `reverse`, `sort`, `copy`, `clear`
+- dictionary methods: `get`, `keys`, `values`, `items`, `pop`, `setdefault`,
+  `update`, `copy`, `clear`
 - `len`, `min`, `max`, `abs`, `round`, `sum`, `any`, `all`, `range`,
   `enumerate`, `zip`, `sorted`, `reversed`, `int`, `float`, `str`, `bool`,
-  `list`, `tuple`, `print` (to stderr)
+  `list`, `tuple`, `dict()` without arguments, `print` (to stderr)
 - `import math` and `math.log`, `log10`, `log2`, `sqrt`, `exp`, `floor`,
   `ceil`, `fabs`, `trunc`, `isnan`, `isinf`, `pow`, `pi`, `e`, `inf`, `nan`
-- `raise ValueError("message")` and `assert`, which count as an expression
-  error for that variant
+- `raise ValueError("message")` with a built-in exception class, and
+  `assert`; both count as an expression error for that variant
 
-Refused: any other `import`, classes, decorators, `try`/`except`, `with`,
-`match`, `global` and `nonlocal`, `del`, generators and `yield`, `async`,
-`*args` and `**kwargs`, keyword arguments to your own functions, sets,
-dictionary and set comprehensions, slices with a step, bitwise operators, `%`
-and `.format` string formatting, `:=`, `is` with anything but `None`,
-`isinstance` and `type`, `map` and `filter`, integers beyond 2**53.
+Refused when the file is loaded:
+
+- any other `import`, classes, decorators, `try`/`except`, `with`, `match`,
+  `global` and `nonlocal`, `del`, generators and `yield`, `async`, `else` on
+  a loop, a top-level `if __name__ == "__main__":`
+- `*args` and `**kwargs`, keyword arguments to your own functions, default
+  values that are not constants, starred forms
+- sets, dictionary and set comprehensions, dictionary keys that are not
+  string literals, `dict(...)` with arguments, slices with a step
+- bitwise operators, `:=`, `is` with anything but `None`
+- `%` formatting of a string literal, `.format`, the format types `x`, `b`,
+  `o`, `n`, `c`, the `_` and `#` options, nested format specifications, `!a`
+- method arguments beyond the common ones (`find(x, start)`,
+  `splitlines(True)`, `int(x, base)`, `min(..., key=...)`), methods taken
+  from a type (`str.lower`), any method not listed above
+- `isinstance` and `type`, `map` and `filter`, `divmod`, `pow`, `repr`, `ord`
+  and the other built-ins not listed above; redefining a built-in name
+- `math` functions not listed above
+- integer literals beyond 2**53
+- expressions nested more than 2,000 deep
+- names that belong to the JavaScript side (`parseInt`, `Math`, ...)
+
+Two things cannot be recognised in the source. `%` formatting where the left
+side is a variable holding a string stops the run when it is reached. An
+attribute of a plain value (`x.real`) is an error for that variant; only
+slivar's own objects (`INFO`, `variant`, samples) have attributes.
 
 Where the result differs from CPython, because every number is a 64-bit float
 and tuples are lists:
 
 - A whole number has no decimal point: `str(3.0)` and `f"{6 / 2}"` give `3`,
-  where CPython gives `3.0`. For the same reason `xs[4 / 2]` and `"ab" * 2.0`
-  work here and are errors in CPython.
-- `(1, 2) == [1, 2]` is true, and a tuple prints as a list.
+  where CPython gives `3.0`, and `-0.0` prints as `0`. From 1e16 on a whole
+  number prints in exponent form (`str(10**16)` is `1e+16`).
+- Because whole floats and integers are the same thing, some things CPython
+  refuses for one of them work here: `xs[4 / 2]`, `"ab" * 2.0`,
+  `range(3.0)`, `f"{3.0:d}"`, `f"{3:.2}"`.
+- Integer arithmetic is exact up to 2**53 and loses precision silently
+  beyond it (`3**40 % 7` is wrong); `2**1024` is an OverflowError.
+- A negative number raised to a fractional power is a ValueError (CPython
+  returns a complex number).
+- `(1, 2) == [1, 2]` is true, a tuple prints as a list, and a tuple can be
+  changed like a list. `range`, `zip`, `enumerate`, `reversed`, `keys`,
+  `values` and `items` return lists, so `len(zip(a, b))` works and
+  `range(3) == [0, 1, 2]` is true.
 - A default value is evaluated at each call, so only constants are allowed.
 - Reading a local variable before it is assigned gives `None`, not an error.
-- A list changed while a `for` loop runs over it: the loop sees the list as
-  it was when the loop started.
+- A list or dictionary changed while a `for` loop runs over it: the loop
+  sees it as it was when the loop started.
 - Inside an f-string, quotes must differ from the outer ones (the rule of
   Python 3.11 and earlier).
+- Lists hold at most 10 million items and strings 100 million bytes; beyond
+  that the operation is a MemoryError, also for a `range` that CPython would
+  not build in memory.
+- NaN: `math.nan in [math.nan]` is false here.
+- Text: `isdigit`, `int` and `float` accept ASCII digits only; `capitalize`
+  and `title` follow Rust's Unicode case rules, which differ from CPython's
+  for a few letters (`"ß".capitalize()`).
 - An expression passes only if its value is `True`. `1`, a non-empty string
   or a non-empty list do not pass; wrap them in `bool(...)`.
+- `--js` and `--py` together: a function defined in both files is the
+  Python one.
+
+There is no guard against a loop that never ends. Building a long string
+with `s += x` in a loop, and dictionaries with thousands of keys, are slower
+than in CPython.
 
 As in Python, comparing `None` with `<` or `>` is an error. A field that can
 be absent needs a test first: `"AF" in INFO and INFO.AF < 0.01`.
