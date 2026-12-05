@@ -7,7 +7,9 @@ usage: scripts/bench.py --upstream /path/to/slivar --slivar-rs target/release/sl
 Each case runs --repeat times; the fastest wall time and the largest peak
 memory are reported. Output goes to /dev/null, so the numbers include
 reading, evaluating and formatting, but not disk writes. The outputs of the
-two programs are compared once per case (records only) unless --no-check.
+two programs are compared once per expr case (records only) unless
+--no-check. The other subcommands run on inputs derived from the same VCF
+with slivar-rs (variants selected by denovo, recessive and comphet_side).
 """
 import argparse
 import hashlib
@@ -28,12 +30,25 @@ FAMILY_FUNCS = ["segregating_dominant", "segregating_recessive", "segregating_de
 
 
 def run(cmd, env=None):
-    """Run once; return (seconds, peak resident MiB, exit code)."""
+    """Run once; return (seconds, peak resident MiB, exit code).
+
+    Peak memory is the high-water mark from /proc, polled while the program
+    runs (the kernel's own figure for a child includes the Python process
+    it was forked from). It is 0 where /proc is not available.
+    """
     start = time.perf_counter()
     p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
-    _, status, usage = os.wait4(p.pid, 0)
-    p.returncode = os.waitstatus_to_exitcode(status)
-    return time.perf_counter() - start, usage.ru_maxrss / 1024, p.returncode
+    peak = 0
+    while p.poll() is None:
+        try:
+            with open(f"/proc/{p.pid}/status") as fh:
+                for line in fh:
+                    if line.startswith("VmHWM:"):
+                        peak = max(peak, int(line.split()[1]))
+        except OSError:
+            pass
+        time.sleep(0.01)
+    return time.perf_counter() - start, peak / 1024, p.returncode
 
 
 def best(cmd, repeat):
@@ -65,6 +80,7 @@ def main():
     ap.add_argument("--js", default="js/slivar-functions.js")
     ap.add_argument("--py", default="py/slivar-functions.py")
     ap.add_argument("--gnotate")
+    ap.add_argument("--csq", default="BCSQ", help="INFO field with consequences, for tsv")
     ap.add_argument("--repeat", type=int, default=3)
     ap.add_argument("--no-check", action="store_true")
     a = ap.parse_args()
@@ -101,6 +117,24 @@ def main():
                     outs.append(digest([a.rs, "expr"] + py + ["-o", f"{tmp}/p.vcf"], f"{tmp}/p.vcf"))
                 same = "yes" if len(set(outs)) == 1 and outs[0] else "NO"
             rows.append((name, up, rs, rp, same))
+            print(f"done: {name}", file=sys.stderr)
+
+        # The other subcommands, on inputs derived from the same VCF.
+        filtered, paired = f"{tmp}/filtered.vcf", f"{tmp}/comphet.vcf"
+        select = [x for f in ("denovo", "recessive", "comphet_side") for x in ("--trio", f"{f}:{f}(kid, mom, dad)")]
+        subprocess.run([a.rs, "expr", "--pass-only", "--js", a.js] + base + select + ["-o", filtered], stderr=subprocess.DEVNULL)
+        subprocess.run([a.rs, "compound-hets", "-v", filtered, "-p", a.ped, "-s", "comphet_side", "-s", "denovo", "-o", paired], stderr=subprocess.DEVNULL)
+        others = [
+            ("compound-hets", ["compound-hets", "-v", filtered, "-p", a.ped, "-s", "comphet_side", "-s", "denovo", "-o", "/dev/null"]),
+            ("tsv", ["tsv", "-s", "slivar_comphet", "-s", "denovo", "-s", "recessive", "-c", a.csq, "-p", a.ped, "-o", "/dev/null", paired]),
+            ("duo-del", ["duo-del", "-p", a.ped, "-s", "1", "-S", "1", a.vcf]),
+            ("ddc", ["ddc", "--chrom", "*", "--info-fields", "DP,QUAL", "--fmt-fields", "GQ,AB,DP", "--html", f"{tmp}/ddc.html", a.vcf, a.ped]),
+            ("make-gnotate", ["make-gnotate", "--prefix", f"{tmp}/gno", "-f", "AF:bench_af", a.vcf]),
+        ]
+        for name, args in others:
+            up = best([a.upstream] + args, a.repeat)
+            rs = best([a.rs] + args, a.repeat)
+            rows.append((name, up, rs, None, ""))
             print(f"done: {name}", file=sys.stderr)
 
     def cell(r):
