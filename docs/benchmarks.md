@@ -64,6 +64,28 @@ through a proxy, while the native engine reads sample fields directly.
 - Memory is flat for `expr`: records are streamed. `compound-hets` holds the
   records of one chromosome, `duo-del` one depth row per site.
 
+## Where the time goes in the function-heavy case
+
+Profile of the seven trio functions with the native engine (callgrind,
+instruction counts, first 30,000 lines of the same file):
+
+| part | share |
+|---|---|
+| expression interpreter (`Engine::run`) | 54% |
+| of which reading sample and INFO fields from the record | about 5% |
+| htslib parsing the VCF line | 14% |
+| htslib formatting and writing the record | 7% |
+| the rest of `evaluate` (per-trio bookkeeping, annotation) | about 25% |
+
+Allocating and freeing memory is about 9% of the whole program, spread over
+the interpreter and the per-variant bookkeeping.
+
+The interpreter is the largest single part, but no one function inside it
+dominates: the profile is flat. A back end that turned the functions into
+compiled Rust would remove most of the 54%, bringing this case from 7 s to
+perhaps 3.5 to 4 s. It would not change inline expressions, where the
+interpreter is under 5% of the run.
+
 ## Not measured
 
 - `make-gnotate`: the synthetic file has positions beyond the format's
