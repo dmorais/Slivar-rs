@@ -513,6 +513,8 @@ pub struct Config {
     pub allow_fmt_strings: bool,
     pub strict: bool,
     pub impact_order: ImpactOrder,
+    /// Run JavaScript in QuickJS instead of the native engine.
+    pub quickjs: bool,
 }
 
 pub struct Evaluator {
@@ -571,7 +573,7 @@ impl Evaluator {
         gene_fields: Vec<GeneFields>,
         config: Config,
     ) -> Result<Self> {
-        let mut engine = Engine::new();
+        let mut engine = if config.quickjs { Engine::with_quickjs().map_err(anyhow::Error::msg)? } else { Engine::new() };
         engine.set_global_by_name("INFO", Value::Host(HostObj::Info));
         engine.set_global_by_name("variant", Value::Host(HostObj::Variant));
         engine.set_global_by_name("VCF", Value::Host(HostObj::Vcf));

@@ -28,6 +28,9 @@ pub struct ExprArgs {
     /// language of the expressions given on the command line [default: py with --py alone, otherwise js]
     #[arg(long = "expr-lang", value_enum)]
     pub expr_lang: Option<crate::engine::Lang>,
+    /// engine for JavaScript: the native one, QuickJS, or native with QuickJS for code it refuses
+    #[arg(long = "js-engine", value_enum, default_value = "auto")]
+    pub js_engine: crate::engine::JsEngine,
     /// pedigree file with family relations, sex, and affected status
     #[arg(short = 'p', long)]
     pub ped: Option<String>,
@@ -331,14 +334,40 @@ pub fn run(args: &ExprArgs) -> Result<()> {
     if !strict && !quiet {
         eprintln!("[slivar] using non-strict mode. missing attributes will not show a warning or error");
     }
+    let lang = args.expr_lang.unwrap_or(if args.py.is_some() && args.js.is_none() { crate::engine::Lang::Py } else { crate::engine::Lang::Js });
+    let js_code = match &args.js {
+        Some(path) => Some(std::fs::read_to_string(path).with_context(|| format!("couldn't open functions file: {path}"))?),
+        None => None,
+    };
+    let quickjs = match args.js_engine {
+        crate::engine::JsEngine::Native => false,
+        crate::engine::JsEngine::Quickjs => true,
+        // Only JavaScript can fall back; a run that uses Python stays native.
+        crate::engine::JsEngine::Auto if args.py.is_some() || lang == crate::engine::Lang::Py => false,
+        crate::engine::JsEngine::Auto => {
+            let mut sources: Vec<&str> = trio.iter().chain(&group).chain(&sample).chain(&family).map(|(_, e)| e.as_str()).collect();
+            sources.extend(args.info.as_deref().filter(|i| !i.is_empty() && *i != "nil"));
+            match crate::engine::native_refusal(&sources, js_code.as_deref()) {
+                Some(reason) => {
+                    eprintln!("[slivar-rs] using the QuickJS engine, which is slower: the native engine refused this JavaScript ({reason})");
+                    true
+                }
+                None => false,
+            }
+        }
+    };
+    if quickjs && (args.py.is_some() || lang == crate::engine::Lang::Py) {
+        bail!("--js-engine quickjs cannot be combined with Python (--py, --expr-lang py)");
+    }
     let config = Config {
         skip_non_variable: args.skip_non_variable,
         allow_fmt_strings: env_set("SLIVAR_FORMAT_STRINGS"),
         strict,
         impact_order,
+        quickjs,
     };
     let mut ev = Evaluator::new(samples, groups, gene_fields, config)?;
-    ev.lang = args.expr_lang.unwrap_or(if args.py.is_some() && args.js.is_none() { crate::engine::Lang::Py } else { crate::engine::Lang::Js });
+    ev.lang = lang;
     ev.gnotaters = gnotaters;
 
     let compile_all = |ev: &mut Evaluator, list: &[(String, String)]| -> Result<Vec<NamedExpr>> {
@@ -375,9 +404,8 @@ pub fn run(args: &ExprArgs) -> Result<()> {
     // An INFO-only run has nothing to annotate, so it filters.
     let pass_only = args.pass_only || (ev.has_info_expr() && !ev.has_sample_expressions());
 
-    if let Some(path) = &args.js {
-        let code = std::fs::read_to_string(path).with_context(|| format!("couldn't open functions file: {path}"))?;
-        ev.load_functions(&code, crate::engine::Lang::Js)?;
+    if let Some(code) = &js_code {
+        ev.load_functions(code, crate::engine::Lang::Js)?;
     }
     if let Some(path) = &args.py {
         let code = std::fs::read_to_string(path).with_context(|| format!("couldn't open functions file: {path}"))?;

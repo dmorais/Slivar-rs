@@ -21,6 +21,7 @@ oxc_parser = "0.158.0"
 oxc_span = "0.158.0"
 oxc_syntax = "0.158.0"
 regex = "1.13.2"
+rquickjs = "0.15.0"
 rust-htslib = { version = "1", default-features = false }
 rustpython-parser = { version = "0.4", default-features = false, features = ["location", "num-bigint"] }
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }

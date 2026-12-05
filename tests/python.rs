@@ -151,3 +151,58 @@ fn javascript_and_python_functions_can_be_mixed() {
     let (code, out, stderr) = eval(&["--js", "tests/python/mixed.js", "--py", "tests/python/functions.py", "--expr-lang", "py", "fib(10) + double(3) + JS_LIMIT"]);
     assert_eq!((code, out), (0, vec!["68".to_string()]), "{stderr}");
 }
+
+/// JavaScript newer than the native engine accepts runs in QuickJS.
+#[test]
+fn quickjs_runs_modern_javascript() {
+    let (code, out, stderr) = eval(&[
+        "--js-engine",
+        "quickjs",
+        "[1, 2].map(x => x * 2).join()",
+        "class A { get v() { return 5 } }; new A().v",
+        "let q = 3; q * 2",
+        "`${1 + 1} items`",
+        "new Proxy({}, { get: (t, n) => n.length }).hello",
+        "const [a, ...rest] = [1, 2, 3]; rest.length",
+        "nope.x",
+    ]);
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(&out[..6], ["2,4", "5", "6", "2 items", "5", "2"]);
+    assert!(out[6].starts_with("ERROR: ReferenceError"), "{out:?}");
+}
+
+/// A functions file the native engine refuses is loaded by QuickJS without
+/// being asked; `--js-engine native` keeps the refusal.
+#[test]
+fn quickjs_is_chosen_when_the_native_engine_refuses_a_file() {
+    let expr = "CSQs('a|1.5,b|2', ['gene', 'af'], ['af']).map(function (c) { return c.af }).join('+')";
+    let (code, out, stderr) = eval(&["--js", "js/csq.js", expr]);
+    assert_eq!((code, out), (0, vec!["1.5+2".to_string()]), "{stderr}");
+    let (code, _, stderr) = eval(&["--js", "js/csq.js", "--js-engine", "native", expr]);
+    assert_eq!(code, 1);
+    assert!(stderr.contains("unsupported JavaScript"), "{stderr}");
+}
+
+/// QuickJS runs JavaScript only.
+#[test]
+fn quickjs_and_python_do_not_mix() {
+    let (code, _, stderr) = eval(&["--js-engine", "quickjs", "--py", "tests/python/functions.py", "1"]);
+    assert_eq!(code, 1);
+    assert!(stderr.contains("QuickJS"), "{stderr}");
+}
+
+/// `let` and `const` in a command-line expression are new for every
+/// variant; before, the second variant failed with "redeclaration".
+#[test]
+fn quickjs_let_is_scoped_to_one_evaluation() {
+    let out = Command::new(env!("CARGO_BIN_EXE_slivar-rs"))
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args(["expr", "-v", "tests/data/review/base.vcf", "--info", "let d = INFO.DP; const two = 2; d * two > 100", "-o", "/dev/null"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert!(stderr.contains("using the QuickJS engine"), "{stderr}");
+    assert!(!stderr.contains("redeclaration"), "{stderr}");
+    assert!(stderr.contains("wrote 2 variants"), "{stderr}");
+}

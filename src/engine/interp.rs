@@ -35,6 +35,8 @@ pub struct Engine {
     completion: Value,
     /// True while executing top-level statements (not inside a call).
     track: bool,
+    /// The fallback JavaScript engine, when this run uses it.
+    quick: Option<super::quick::Quick>,
 }
 
 impl Default for Engine {
@@ -45,7 +47,7 @@ impl Default for Engine {
 
 impl Engine {
     pub fn new() -> Self {
-        let mut e = Engine { globals: Globals::default(), values: Vec::new(), depth: 0, completion: Value::Undefined, track: false };
+        let mut e = Engine { globals: Globals::default(), values: Vec::new(), depth: 0, completion: Value::Undefined, track: false, quick: None };
         for (name, native) in [
             ("debug", Native::Debug),
             ("parseFloat", Native::ParseFloat),
@@ -69,7 +71,17 @@ impl Engine {
         self.globals.slot(name)
     }
 
+    /// An engine whose JavaScript runs in QuickJS instead of natively.
+    pub fn with_quickjs() -> Result<Self, String> {
+        let mut e = Engine::new();
+        e.quick = Some(super::quick::Quick::new()?);
+        Ok(e)
+    }
+
     pub fn set_global(&mut self, slot: u32, value: Value) {
+        if let Some(q) = &mut self.quick {
+            q.set_global(self.globals.name(slot), &value);
+        }
         let i = slot as usize;
         if self.values.len() <= i {
             self.values.resize(i + 1, None);
@@ -88,26 +100,43 @@ impl Engine {
 
     /// Parse a command-line expression (strict mode, as upstream compiles them).
     pub fn compile_js(&mut self, source: &str) -> Result<Program, String> {
+        if let Some(q) = &mut self.quick {
+            let id = q.compile_expression(source)?;
+            return Ok(Program { body: vec![Stmt::Foreign(id)], source: source.to_string() });
+        }
         super::js::parse_program(source, &mut self.globals, true)
     }
 
     /// Parse a Python expression.
     pub fn compile_py(&mut self, source: &str) -> Result<Program, String> {
+        if self.quick.is_some() {
+            return Err("Python cannot be combined with the QuickJS engine".to_string());
+        }
         super::py::parse_expression(source, &mut self.globals)
     }
 
     /// Parse a Python functions file.
     pub fn compile_py_file(&mut self, source: &str) -> Result<Program, String> {
+        if self.quick.is_some() {
+            return Err("Python cannot be combined with the QuickJS engine".to_string());
+        }
         super::py::parse_module(source, &mut self.globals)
     }
 
     /// Parse a functions file (sloppy mode, as upstream loads them).
     pub fn compile_js_file(&mut self, source: &str) -> Result<Program, String> {
+        if let Some(q) = &mut self.quick {
+            let id = q.compile_script(source);
+            return Ok(Program { body: vec![Stmt::Foreign(id)], source: source.to_string() });
+        }
         super::js::parse_program(source, &mut self.globals, false)
     }
 
     /// Run a program and return its completion value.
     pub fn run(&mut self, program: &Program, host: &mut dyn Host) -> JsResult<Value> {
+        if let ([Stmt::Foreign(id)], Some(q)) = (program.body.as_slice(), &mut self.quick) {
+            return q.run(*id, host);
+        }
         self.depth = 0;
         self.completion = Value::Undefined;
         self.track = true;
@@ -258,6 +287,7 @@ impl Engine {
             }
             Stmt::Break => Ok(Flow::Break),
             Stmt::Continue => Ok(Flow::Continue),
+            Stmt::Foreign(_) => err("internal error: a QuickJS program reached the native engine"),
             Stmt::Throw(e) => {
                 let v = self.eval(e, env, host)?;
                 err(v.to_js_string())

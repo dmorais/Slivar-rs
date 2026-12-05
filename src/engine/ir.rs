@@ -184,6 +184,8 @@ pub enum Expr {
 
 #[derive(Debug)]
 pub enum Stmt {
+    /// A program held by the fallback engine (QuickJS), by its number there.
+    Foreign(usize),
     Expr(Expr),
     /// `var x` or `var x = init`. Without an initializer the variable keeps
     /// its value if it has one. Never contributes a completion value.

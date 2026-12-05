@@ -33,6 +33,21 @@ small. Run the script on real data for figures that matter:
 
 The speed-up column compares upstream with slivar-rs running JavaScript.
 
+## The two JavaScript engines
+
+Same input and machine, fastest of 3 runs.
+
+| case | native engine | QuickJS |
+|---|---|---|
+| `--info` filter | 2.0 s | 2.5 s |
+| one `--trio` expression | 2.1 s | 2.5 s |
+| 7 trio functions from a file | 7.0 s | 11.9 s |
+
+The native tree-walking interpreter is 1.7 times faster than QuickJS, a
+bytecode interpreter, on the function-heavy case. Most of the difference is
+the boundary: every field QuickJS reads crosses from JavaScript into Rust
+through a proxy, while the native engine reads sample fields directly.
+
 ## Reading the numbers
 
 - Reading and writing the VCF costs slivar-rs about 2.0 s here, and upstream

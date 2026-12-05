@@ -1,0 +1,2 @@
+# expr cases whose result differs when JavaScript runs in QuickJS (--js-engine
+# quickjs) instead of the native engine: name, then the reason.

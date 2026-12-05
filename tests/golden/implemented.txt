@@ -156,3 +156,7 @@ ddc_latin1_header
 ddc_float_gq_missing
 ddc_flag_with_value
 ddc_partial_ad
+qjs_csq_some
+qjs_csq_trio
+qjs_csq_unknown_field
+qjs_csq_with_functions

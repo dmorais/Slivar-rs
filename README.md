@@ -4,7 +4,7 @@ A Rust port of [slivar](https://github.com/brentp/slivar) (MIT, Brent Pedersen).
 Goal: the `expr` subcommand first, with user functions written in JavaScript or
 Python compiled to a shared expression tree and evaluated natively.
 
-Status: milestone M6. All six upstream subcommands work, and filter functions
+Status: milestone M7 (in progress). All six upstream subcommands work, and filter functions
 can be written in Python as well as JavaScript:
 
 - `expr` evaluates `--info`, `--trio`, `--sample-expr`, `--group-expr` and
@@ -49,8 +49,13 @@ Checked against upstream slivar 0.3.4:
   floats, and 30,000 generated function calls, with CPython; what they found
   is fixed or listed under "Python functions".
 
-Not implemented yet: a fallback JavaScript engine for syntax the native one
-refuses, and a Rust-source back end.
+- QuickJS fallback: the 93 JavaScript `expr` cases give upstream's output
+  under `--js-engine quickjs` too, as do 507 of the 516 probe expressions
+  upstream accepts; the other nine are listed in
+  `tests/golden/js-probes-quickjs-known-differences.txt`.
+
+Not implemented yet: a Rust-source back end. `docs/benchmarks.md` has the
+timings that decide whether it is worth building.
 
 ## Expression language
 
@@ -77,8 +82,40 @@ destructuring, default parameters, optional chaining, `??`, generators, async,
 and the globals `JSON`, `Date`, `eval`, `arguments`. Rejected when first
 evaluated: methods the engine lacks (for example `padStart`, `flatMap`,
 `Math.random`), assigning to `INFO`/`variant`/sample attributes, and the
-`index` property of a `match` result. `js/csq.js` uses `new Proxy` and
-therefore does not load; a native `CSQs` built-in is planned.
+`index` property of a `match` result.
+
+### The QuickJS fallback
+
+JavaScript the native engine refuses when it is loaded runs in QuickJS
+(ES2023, embedded through the `rquickjs` crate) instead. A line on stderr
+says so and names the refused construct. `js/csq.js`, which uses `new Proxy`,
+loads this way. The choice is made once per run, for all expressions and
+`--js` files together, and `--js-engine` overrides it:
+
+- `auto` (default): native, or QuickJS if the native engine refuses anything
+  at load time;
+- `native`: never fall back; a refused construct is an error;
+- `quickjs`: QuickJS for everything.
+
+What to know before relying on it:
+
+- It is slower on function-heavy runs: 11.9 s against 7.0 s for the seven
+  trio functions in `docs/benchmarks.md`, and 2.5 s against 2.0 s for an
+  inline filter. It is still faster than upstream (20.2 s and 8.1 s).
+- The fallback is decided at load time only. A method the native engine
+  lacks (`padStart`, `flatMap`) is found when first evaluated and stops the
+  run; pass `--js-engine quickjs` for such code.
+- With `auto`, slivar-rs accepts JavaScript that upstream refuses (`let`,
+  classes, destructuring). Use `--js-engine native` to check that a filter
+  stays within what the native engine runs.
+- Nine probe expressions behave differently from upstream on purpose: a
+  trailing `if` or loop without a value resets the result of a statement
+  list (ES2015 completion values), `const` cannot be reassigned, methods
+  newer than upstream's engine exist, and `Object.keys(INFO)` is an error
+  where upstream lists the fields.
+- Python functions cannot be combined with `--js-engine quickjs`.
+- Per-variant error messages keep upstream's wording ("error from duktape")
+  whichever engine produced them.
 
 ## Python functions
 

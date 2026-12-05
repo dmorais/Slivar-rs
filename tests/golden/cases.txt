@@ -193,3 +193,8 @@ ddc_latin1_header|--chrom '*' --fmt-fields GQ tests/data/duo/latin1-header.vcf t
 ddc_float_gq_missing|--chrom '*' --fmt-fields GQ tests/data/duo/float-gq-missing.vcf tests/data/duo/trio.ped
 ddc_flag_with_value|--chrom '*' --info-fields DB --fmt-fields GQ tests/data/duo/flag-with-value.vcf tests/data/duo/trio.ped
 ddc_partial_ad|--chrom '*' --fmt-fields AB,GQ tests/data/duo/partial-ad.vcf tests/data/duo/trio.ped
+# ---- M7: JavaScript the native engine refuses, run by QuickJS (js/csq.js uses `new` and Proxy) ----
+qjs_csq_some|-v tests/data/ashk-trio.vcf.gz --js js/csq.js --info "'BCSQ' in INFO && CSQs(INFO.BCSQ, VCF.BCSQ, []).some(function(c) { return c.CONSEQUENCE == 'missense' && c.GENE.indexOf('OR') == 0 })"
+qjs_csq_trio|--pass-only -v tests/data/ashk-trio.vcf.gz --ped tests/data/ashk-trio.ped --js js/csq.js --trio "hi:kid.het && 'BCSQ' in INFO && CSQs(INFO.BCSQ, VCF.BCSQ, []).some(function(c) { return c.BIOTYPE == 'protein_coding' && c.CONSEQUENCE != 'synonymous' })"
+qjs_csq_unknown_field|-v tests/data/ashk-trio.vcf.gz --js js/csq.js --info "'BCSQ' in INFO && CSQs(INFO.BCSQ, VCF.BCSQ, []).some(function(c) { return c.NOPE == 'x' })"
+qjs_csq_with_functions|--pass-only -v tests/data/ashk-trio.vcf.gz --ped tests/data/ashk-trio.ped --js tests/data/csq-and-functions.js --trio "dn:denovo(kid, mom, dad) && 'BCSQ' in INFO && CSQs(INFO.BCSQ, VCF.BCSQ, []).length > 0" --family-expr "dom:fam.every(segregating_dominant)"

@@ -17,6 +17,9 @@ pub struct EvalArgs {
     /// language of the expressions [default: py with --py alone, otherwise js]
     #[arg(long = "expr-lang", value_enum)]
     pub expr_lang: Option<Lang>,
+    /// engine for JavaScript (auto: QuickJS when the native engine refuses the functions file)
+    #[arg(long = "js-engine", value_enum, default_value = "auto")]
+    pub js_engine: crate::engine::JsEngine,
     /// read expressions from this file, one per line, instead of the command line
     #[arg(short = 'f', long)]
     pub file: Option<String>,
@@ -26,10 +29,18 @@ pub struct EvalArgs {
 }
 
 pub fn run(args: &EvalArgs) -> Result<()> {
-    let mut engine = Engine::new();
+    let js_code = match &args.js {
+        Some(path) => Some(std::fs::read_to_string(path).with_context(|| format!("couldn't open functions file: {path}"))?),
+        None => None,
+    };
+    let quickjs = match args.js_engine {
+        crate::engine::JsEngine::Native => false,
+        crate::engine::JsEngine::Quickjs => true,
+        crate::engine::JsEngine::Auto => args.py.is_none() && crate::engine::native_refusal(&[], js_code.as_deref()).is_some(),
+    };
+    let mut engine = if quickjs { Engine::with_quickjs().map_err(anyhow::Error::msg)? } else { Engine::new() };
     let mut host = NoHost;
-    if let Some(path) = &args.js {
-        let code = std::fs::read_to_string(path).with_context(|| format!("couldn't open functions file: {path}"))?;
+    if let (Some(path), Some(code)) = (&args.js, js_code) {
         let program = engine.compile_js_file(&code).map_err(|e| anyhow::anyhow!("in {path}: {e}"))?;
         engine.run(&program, &mut host).map_err(|e| anyhow::anyhow!("in {path}: {e}"))?;
     }

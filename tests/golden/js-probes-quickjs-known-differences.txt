@@ -1,0 +1,17 @@
+# Probes (lines of js-probes.txt) whose result under QuickJS differs from
+# upstream on purpose. The reasons are in the README:
+# - completion values follow ES2015 (an `if` or loop without a value resets
+#   the result), where upstream's engine follows ES5;
+# - `const` cannot be reassigned;
+# - methods newer than upstream's engine exist (padStart, includes, find);
+# - the fields of a slivar object cannot be listed, and hasOwnProperty asks
+#   for a field of that name.
+true; if(false){false}
+true; for(var i=0;i<2;i++){}
+const k = 1; k = 2; true
+'5'.padStart(3, '0') == '005'
+[1,2,3].includes(2)
+[1,2,3].find(function(x){return x>1}) == 2
+[1,2,3].findIndex(function(x){return x>1}) == 1
+Object.keys(INFO).length > 0
+INFO.hasOwnProperty('DP')

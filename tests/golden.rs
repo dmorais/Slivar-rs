@@ -294,6 +294,42 @@ fn python_cases_match_the_javascript_cases() {
     assert!(failures.is_empty(), "{} of {checked} Python cases differ:\n\n{}", failures.len(), failures.join("\n\n"));
 }
 
+/// Every JavaScript `expr` case must give upstream's output when run in the
+/// fallback engine (QuickJS) too, apart from the cases listed in
+/// quickjs-known-differences.txt.
+#[test]
+fn quickjs_engine_matches_upstream() {
+    let known: Vec<String> = fs::read_to_string(repo().join("tests/golden/quickjs-known-differences.txt"))
+        .unwrap()
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+        .map(|l| l.split_whitespace().next().unwrap().to_string())
+        .collect();
+    let mut failures = Vec::new();
+    let mut checked = 0;
+    for (name, args) in cases() {
+        if subcommand(&name) != "expr" {
+            continue;
+        }
+        let mut args = args;
+        args.extend(["--js-engine".to_string(), "quickjs".to_string()]);
+        let run_name = format!("{name}__quickjs");
+        CASE_ENV.with(|m| {
+            let envs = m.borrow().get(&name).cloned().unwrap_or_default();
+            m.borrow_mut().insert(run_name.clone(), envs);
+        });
+        let result = compare_with(&run_name, &name, &args, false, true);
+        match (result, known.contains(&name)) {
+            (Err(msg), false) => failures.push(format!("case {name}: {msg}")),
+            (Ok(()), true) => failures.push(format!("case {name}: listed as a known difference but matches")),
+            _ => {}
+        }
+        checked += 1;
+    }
+    assert!(checked >= 90, "only {checked} cases found");
+    assert!(failures.is_empty(), "{} of {checked} cases differ under QuickJS:\n\n{}", failures.len(), failures.join("\n\n"));
+}
+
 #[test]
 fn pending_cases_fail_loudly() {
     let done = implemented();
@@ -486,13 +522,13 @@ fn harness_detects_a_changed_expression() {
 }
 
 /// One probe run: did it exit 0, and what did it select.
-fn run_probe(expr: &str, sample_mode: bool, tmp: &Path) -> (bool, String) {
+fn run_probe(expr: &str, sample_mode: bool, engine: &str, tmp: &Path) -> (bool, String) {
     let out = tmp.join("o.vcf");
     let summary = tmp.join("s.txt");
     let _ = fs::remove_file(&out);
     let _ = fs::remove_file(&summary);
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_slivar-rs"));
-    cmd.current_dir(repo()).args(["expr", "-v", "tests/data/review/base.vcf"]).env("SLIVAR_QUIET", "1");
+    cmd.current_dir(repo()).args(["expr", "--js-engine", engine, "-v", "tests/data/review/base.vcf"]).env("SLIVAR_QUIET", "1");
     if sample_mode {
         cmd.args(["--ped", "tests/data/review/base.ped", "--sample-expr", &format!("p:{expr}")]).env("SLIVAR_SUMMARY_FILE", &summary);
     } else {
@@ -550,7 +586,7 @@ fn check_probes(sample_mode: bool) {
     for (expr, want) in probes.lines().zip(expected.lines()) {
         let (want_code, want_result) = want.split_once('\t').unwrap();
         let upstream_ok = want_code == "0";
-        let (ok, result) = run_probe(expr, sample_mode, &tmp);
+        let (ok, result) = run_probe(expr, sample_mode, "native", &tmp);
         let same = ok == upstream_ok && (!ok || result == want_result);
         match known.get(expr).map(String::as_str) {
             Some("loud") => {
@@ -584,6 +620,44 @@ fn check_probes(sample_mode: bool) {
     let _ = fs::remove_dir_all(&tmp);
     assert_eq!(seen_known, known.len(), "a known difference names a probe that is not in js-probes.txt");
     assert!(failures.is_empty(), "{} probes differ from upstream:\n{}", failures.len(), failures.join("\n"));
+}
+
+/// The same probes in the fallback engine. QuickJS implements a newer
+/// JavaScript than upstream's engine, so only the probes upstream accepts
+/// are compared; they must give upstream's result.
+fn check_probes_quickjs(sample_mode: bool) {
+    let dir = repo().join("tests/golden");
+    let probes = fs::read_to_string(dir.join("js-probes.txt")).unwrap();
+    let expected = fs::read_to_string(dir.join(if sample_mode { "js-probes.sample.expected" } else { "js-probes.expected" })).unwrap();
+    let known: Vec<String> = fs::read_to_string(dir.join("js-probes-quickjs-known-differences.txt")).unwrap().lines().filter(|l| !l.starts_with('#') && !l.is_empty()).map(String::from).collect();
+    let tmp = std::env::temp_dir().join(format!("slivar-rs-qprobes-{}-{sample_mode}", std::process::id()));
+    fs::create_dir_all(&tmp).unwrap();
+    let mut failures = Vec::new();
+    let mut compared = 0;
+    for (expr, want) in probes.lines().zip(expected.lines()) {
+        let (want_code, want_result) = want.split_once('\t').unwrap();
+        if want_code != "0" || known.iter().any(|k| k == expr) {
+            continue;
+        }
+        compared += 1;
+        let (ok, result) = run_probe(expr, sample_mode, "quickjs", &tmp);
+        if !ok || result != want_result {
+            failures.push(format!("{expr}\n   upstream: [{want_result}]\n   quickjs: {} [{result}]", if ok { "exit 0" } else { "error" }));
+        }
+    }
+    let _ = fs::remove_dir_all(&tmp);
+    assert!(compared > 400, "only {compared} probes compared");
+    assert!(failures.is_empty(), "{} of {compared} probes differ from upstream under QuickJS:\n{}", failures.len(), failures.join("\n"));
+}
+
+#[test]
+fn javascript_probes_match_upstream_in_quickjs_as_info_filters() {
+    check_probes_quickjs(false);
+}
+
+#[test]
+fn javascript_probes_match_upstream_in_quickjs_as_sample_expressions() {
+    check_probes_quickjs(true);
 }
 
 #[test]
