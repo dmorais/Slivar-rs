@@ -78,6 +78,13 @@ impl Engine {
         Ok(e)
     }
 
+    /// Tell the engine that the host now holds another variant.
+    pub fn begin_variant(&mut self) {
+        if let Some(q) = &mut self.quick {
+            q.begin_variant();
+        }
+    }
+
     pub fn set_global(&mut self, slot: u32, value: Value) {
         if let Some(q) = &mut self.quick {
             q.set_global(self.globals.name(slot), &value);
@@ -670,6 +677,12 @@ impl Engine {
             BinOp::StrictEq => Value::Bool(l.strict_equals(r)),
             BinOp::StrictNe => Value::Bool(!l.strict_equals(r)),
             BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                // Arrays and objects compare through their string form.
+                let primitive = |v: &Value| match v {
+                    Value::Array(_) | Value::Object(_) | Value::Host(_) => Value::str(&v.to_js_string()),
+                    other => other.clone(),
+                };
+                let (l, r) = (&primitive(l), &primitive(r));
                 let result = if let (Value::Str(a), Value::Str(b)) = (l, r) {
                     // JavaScript compares strings by UTF-16 code unit.
                     let ord = a.encode_utf16().cmp(b.encode_utf16());
@@ -1059,7 +1072,8 @@ impl Engine {
                     "trunc" => x.trunc(),
                     "sign" => if x.is_nan() || x == 0.0 { x } else { x.signum() },
                     "sqrt" => x.sqrt(),
-                    "cbrt" => x.cbrt(),
+                    // libm crate: the C library's cbrt differs between builds (27 gave 3.0000000000000004 when linked statically).
+                    "cbrt" => libm::cbrt(x),
                     "log" => x.ln(),
                     "log10" => x.log10(),
                     "log2" => x.log2(),
@@ -1117,17 +1131,19 @@ fn join_values(items: &[Value], sep: &str) -> String {
         .join(sep)
 }
 
-/// `Number.prototype.toFixed`: exact ties round away from zero, unlike Rust's
-/// formatter, which rounds them to even.
+/// `Number.prototype.toFixed`: the exact value of the number is rounded, and
+/// an exact tie goes away from zero (Rust's formatter sends it to even).
+/// `1.45` is slightly below the tie and gives "1.4"; `2.5` is one and gives "3".
 fn to_fixed(n: f64, digits: usize) -> String {
     if !n.is_finite() {
         return number_to_string(n);
     }
-    let scale = 10f64.powi(digits as i32);
-    let scaled = n * scale;
-    if digits <= 15 && (scaled.fract().abs() - 0.5).abs() < f64::EPSILON && (scaled / scale) == n {
-        let rounded = (scaled.abs() + 0.5).floor() * scaled.signum() / scale;
-        return format!("{rounded:.digits$}");
+    // n * 10^digits ends in exactly .5 only if n * 2^(digits + 1) is an odd
+    // integer; multiplying by a power of two is exact.
+    let k = n * 2f64.powi(digits as i32 + 1);
+    if digits <= 20 && k.abs() < 9007199254740992.0 && k.fract() == 0.0 && k % 2.0 != 0.0 {
+        let away = if n > 0.0 { n.next_up() } else { n.next_down() };
+        return format!("{away:.digits$}");
     }
     format!("{n:.digits$}")
 }

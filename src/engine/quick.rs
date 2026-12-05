@@ -21,10 +21,32 @@ thread_local! {
     /// holds and a change made by one expression is seen by the next, as in
     /// the native engine.
     static ARRAYS: RefCell<HashMap<usize, (ArrayRef, Persistent<rquickjs::Value<'static>>)>> = RefCell::new(HashMap::new());
+    /// Counts variants; the JavaScript side reads it to tell whether an
+    /// assigned property was written for this variant or an earlier one.
+    static VARIANT: Cell<f64> = const { Cell::new(0.0) };
+    /// The JavaScript function that returns the proxy of a slivar object.
+    static PROXY: RefCell<Option<Persistent<Function<'static>>>> = const { RefCell::new(None) };
 }
 
-/// The array cache is emptied when it reaches this size.
+/// Arrays the host no longer holds are dropped from the cache when it
+/// reaches this size.
 const MAX_CACHED_ARRAYS: usize = 4096;
+
+/// QuickJS's own limits. The stack limit must stay at or below 16 MiB:
+/// rquickjs turns anything larger into "no limit", and deep recursion then
+/// overflows the real stack and aborts the process.
+const MEMORY_LIMIT_MB: usize = 1024;
+const STACK_LIMIT: usize = 8 << 20;
+/// Promise jobs that may throw after one evaluation before the rest are
+/// left for the next one.
+const MAX_FAILED_JOBS: usize = 1000;
+
+/// Forget the JavaScript copies of arrays only the cache still refers to
+/// (the fields of earlier variants). Arrays the host keeps, such as a
+/// sample's `kids`, stay, with any change an expression made to them.
+fn prune_arrays() {
+    ARRAYS.with(|c| c.borrow_mut().retain(|_, (a, _)| Rc::strong_count(a) > 1));
+}
 
 /// Makes `host` reachable from the functions QuickJS calls back, for the
 /// lifetime of the guard.
@@ -101,8 +123,11 @@ fn to_js<'js>(ctx: &Ctx<'js>, v: &Value) -> rquickjs::Result<rquickjs::Value<'js
         }
         Value::Host(HostObj::Math) => ctx.globals().get("Math")?,
         Value::Host(obj) => {
-            let proxy: Function = ctx.globals().get("__slivar_proxy")?;
-            proxy.call((object_id(*obj),))?
+            let saved = PROXY.with(|p| p.borrow().clone());
+            match saved {
+                Some(proxy) => proxy.restore(ctx)?.call((object_id(*obj),))?,
+                None => rquickjs::Value::new_undefined(ctx.clone()),
+            }
         }
     })
 }
@@ -110,6 +135,13 @@ fn to_js<'js>(ctx: &Ctx<'js>, v: &Value) -> rquickjs::Result<rquickjs::Value<'js
 /// Results only matter as booleans, numbers and strings; anything else is
 /// "not true".
 fn from_js(v: &rquickjs::Value) -> Value {
+    from_js_at(v, 0)
+}
+
+fn from_js_at(v: &rquickjs::Value, depth: usize) -> Value {
+    if let Some(a) = v.as_array().filter(|_| depth < 8) {
+        return Value::array(a.iter::<rquickjs::Value>().map(|item| item.map(|i| from_js_at(&i, depth + 1)).unwrap_or(Value::Undefined)).collect());
+    }
     if let Some(b) = v.as_bool() {
         Value::Bool(b)
     } else if let Some(n) = v.as_number() {
@@ -137,7 +169,7 @@ fn host_get<'js>(ctx: Ctx<'js>, id: i32, name: String) -> rquickjs::Result<rquic
             ARRAYS.with(|c| {
                 let mut cache = c.borrow_mut();
                 if cache.len() >= MAX_CACHED_ARRAYS {
-                    cache.clear();
+                    cache.retain(|_, (a, _)| Rc::strong_count(a) > 1);
                 }
                 cache.insert(key, (a, Persistent::save(&ctx, made.clone())));
             });
@@ -158,31 +190,66 @@ fn host_debug(message: String) {
 }
 
 /// Property reads of a slivar object go to the host; `in` asks the host.
-/// A property an expression assigns (`INFO.x = 5`) is kept beside the host
-/// object until the next evaluation starts.
+///
+/// A property an expression assigns (`INFO.x = 5`, `kid.DP = 0`) is kept
+/// beside the host object, as upstream keeps it on its own objects: an
+/// invented name stays until a variant brings a field of that name, and an
+/// overwritten field lasts for the variant it was written in.
+///
+/// The helper functions are removed from the global object once captured, so
+/// expressions cannot call or replace them. The script evaluates to the
+/// functions Rust needs.
 const BOOTSTRAP: &str = r#"
 (function () {
-    var cache = {}, assigned = {}, dirty = false;
-    var get = __slivar_get, has = __slivar_has;
-    var own = Object.prototype.hasOwnProperty;
-    globalThis.__slivar_reset = function () { if (dirty) { assigned = {}; dirty = false; } };
-    globalThis.__slivar_proxy = function (id) {
+    var get = __slivar_get, has = __slivar_has, debug = __slivar_debug, cbrt = __slivar_cbrt, variant = __slivar_variant;
+    delete globalThis.__slivar_variant;
+    delete globalThis.__slivar_get;
+    delete globalThis.__slivar_has;
+    delete globalThis.__slivar_debug;
+    delete globalThis.__slivar_cbrt;
+    var cache = {}, assigned = {}, nassigned = 0;
+    var own = Object.prototype.hasOwnProperty, proto = Object.prototype;
+    // Names every object answers to (toString, hasOwnProperty, ...).
+    var inherited = Object.create(null);
+    Object.getOwnPropertyNames(proto).forEach(function (n) { inherited[n] = true; });
+    // The live value of an assigned property, or undefined once it lapsed.
+    function kept(id, name) {
+        var slot = assigned[id];
+        if (slot === undefined || !own.call(slot, name)) { return undefined; }
+        var entry = slot[name], epoch = variant();
+        if (entry.epoch !== epoch) {
+            if (entry.field || has(id, name)) {
+                delete slot[name];
+                nassigned--;
+                return undefined;
+            }
+            entry.epoch = epoch;
+        }
+        return entry;
+    }
+    function proxy(id) {
         var p = cache[id];
         if (p === undefined) {
             p = new Proxy({}, {
                 get: function (target, name) {
                     if (typeof name !== 'string') { return undefined; }
-                    if (dirty && own.call(assigned, id) && own.call(assigned[id], name)) { return assigned[id][name]; }
+                    if (nassigned > 0) {
+                        var entry = kept(id, name);
+                        if (entry !== undefined) { return entry.value; }
+                    }
+                    if (inherited[name] === true && !has(id, name)) { return proto[name]; }
                     return get(id, name);
                 },
                 has: function (target, name) {
                     if (typeof name !== 'string') { return false; }
-                    return (dirty && own.call(assigned, id) && own.call(assigned[id], name)) || has(id, name);
+                    return (nassigned > 0 && kept(id, name) !== undefined) || has(id, name) || inherited[name] === true;
                 },
                 set: function (target, name, value) {
-                    if (!own.call(assigned, id)) { assigned[id] = {}; }
-                    assigned[id][name] = value;
-                    dirty = true;
+                    if (typeof name !== 'string') { return true; }
+                    var slot = assigned[id];
+                    if (slot === undefined) { slot = assigned[id] = {}; }
+                    if (!own.call(slot, name)) { nassigned++; }
+                    slot[name] = { value: value, epoch: variant(), field: has(id, name) };
                     return true;
                 },
                 ownKeys: function () { throw new Error("listing the fields of a variant, INFO or sample object is not supported"); },
@@ -191,9 +258,11 @@ const BOOTSTRAP: &str = r#"
             cache[id] = p;
         }
         return p;
-    };
-    globalThis.debug = function (x) { __slivar_debug(String(x)); };
-})();
+    }
+    globalThis.debug = function (x) { debug(String(x)); };
+    Math.cbrt = function (x) { return cbrt(+x); };
+    return proxy;
+})()
 "#;
 
 enum Program {
@@ -210,6 +279,10 @@ enum Program {
 pub struct Quick {
     context: Context,
     programs: Vec<Program>,
+    /// Set when the engine can no longer be trusted (a global could not be
+    /// set): every later evaluation fails and stops the run.
+    broken: Option<String>,
+    memory_limit: usize,
     // Dropped after the context and the functions saved from it.
     _runtime: Runtime,
 }
@@ -233,15 +306,44 @@ impl Drop for Quick {
     fn drop(&mut self) {
         // Saved values must go before the runtime they belong to.
         ARRAYS.with(|c| c.borrow_mut().clear());
+        PROXY.with(|p| p.borrow_mut().take());
         self.programs.clear();
     }
+}
+
+/// Check the syntax of `source` as a strict-mode program, without running
+/// it. A program is what upstream compiles, so `return true` or a stray
+/// closing brace is refused here and not once per variant.
+fn check_syntax(ctx: &Ctx, source: &str) -> Result<(), String> {
+    let Ok(text) = std::ffi::CString::new(source) else { return Err("SyntaxError: the expression contains a NUL character".to_string()) };
+    let flags = rquickjs::qjs::JS_EVAL_TYPE_GLOBAL | rquickjs::qjs::JS_EVAL_FLAG_STRICT | rquickjs::qjs::JS_EVAL_FLAG_COMPILE_ONLY;
+    // SAFETY: the buffer is NUL-terminated and outlives the call; the value
+    // returned (compiled code, or the exception marker) is released at once.
+    let failed = unsafe {
+        let raw = ctx.as_raw().as_ptr();
+        let v = rquickjs::qjs::JS_Eval(raw, text.as_ptr(), source.len() as _, c"<expression>".as_ptr(), flags as _);
+        let failed = rquickjs::qjs::JS_IsException(v);
+        rquickjs::qjs::JS_FreeValue(raw, v);
+        failed
+    };
+    if failed {
+        return Err(Err::<(), _>(rquickjs::Error::Exception).catch(ctx).map_err(|e| message(ctx, e)).unwrap_err());
+    }
+    Ok(())
+}
+
+/// True when the error says QuickJS reached its memory limit.
+fn out_of_memory(text: &str) -> bool {
+    text.contains("out of memory")
 }
 
 impl Quick {
     pub fn new() -> Result<Self, String> {
         let runtime = Runtime::new().map_err(|e| e.to_string())?;
-        runtime.set_memory_limit(1 << 30);
-        runtime.set_max_stack_size(64 << 20);
+        // SLIVAR_QUICKJS_MEMORY_MB changes the limit (large cohorts, tests).
+        let memory_limit = std::env::var("SLIVAR_QUICKJS_MEMORY_MB").ok().and_then(|v| v.parse::<usize>().ok()).filter(|&mb| mb >= 16).unwrap_or(MEMORY_LIMIT_MB) << 20;
+        runtime.set_memory_limit(memory_limit);
+        runtime.set_max_stack_size(STACK_LIMIT);
         let context = Context::full(&runtime).map_err(|e| e.to_string())?;
         context
             .with(|ctx| -> rquickjs::Result<()> {
@@ -249,25 +351,46 @@ impl Quick {
                 g.set("__slivar_get", Function::new(ctx.clone(), host_get)?)?;
                 g.set("__slivar_has", Function::new(ctx.clone(), host_has)?)?;
                 g.set("__slivar_debug", Function::new(ctx.clone(), host_debug)?)?;
-                ctx.eval::<(), _>(BOOTSTRAP)
+                g.set("__slivar_variant", Function::new(ctx.clone(), || VARIANT.with(Cell::get))?)?;
+                // The same cube root as the native engine, whatever C library is linked.
+                g.set("__slivar_cbrt", Function::new(ctx.clone(), |x: f64| libm::cbrt(x))?)?;
+                let proxy: Function = ctx.eval(BOOTSTRAP)?;
+                PROXY.with(|p| *p.borrow_mut() = Some(Persistent::save(&ctx, proxy)));
+                Ok(())
             })
             .map_err(|e| format!("could not start QuickJS: {e}"))?;
-        Ok(Quick { context, programs: Vec::new(), _runtime: runtime })
+        Ok(Quick { context, programs: Vec::new(), broken: None, memory_limit, _runtime: runtime })
+    }
+
+    /// A new variant is loaded: assigned properties lapse as described at
+    /// `BOOTSTRAP`, and arrays of the previous variant are forgotten.
+    pub fn begin_variant(&mut self) {
+        VARIANT.with(|v| v.set(v.get() + 1.0));
+        if ARRAYS.with(|c| c.borrow().len()) >= 256 {
+            prune_arrays();
+        }
     }
 
     /// Compile a command-line expression (strict mode, as upstream).
     pub fn compile_expression(&mut self, source: &str) -> Result<usize, String> {
         let program = self.context.with(|ctx| {
-            let wrapped = format!("(function(){{\"use strict\";__slivar_reset();return (\n{source}\n);}})");
+            check_syntax(&ctx, source).map_err(|e| format!("{e}\nexpression was:'{source}'"))?;
+            // A strict function: `this` is undefined, as upstream. (`arguments`
+            // exists here and not upstream; an arrow function would hide it
+            // but make `this` the global object.)
+            let wrapped = format!("(function(){{\"use strict\";return (\n{source}\n);}})");
             if let Ok(f) = ctx.eval::<Function, _>(wrapped) {
-                return Ok(Program::Function(Persistent::save(&ctx, f)));
+                return Ok::<_, String>(Program::Function(Persistent::save(&ctx, f)));
             }
-            // Not a single expression: statements. Check the syntax without running them.
-            let check = format!("(function(){{\"use strict\";\n{source}\n}})");
-            match ctx.eval::<Function, _>(check).catch(&ctx) {
-                Ok(_) => Ok(Program::Statements(format!("\"use strict\";__slivar_reset();{{\n{source}\n}}"))),
-                Err(e) => Err(format!("{}\nexpression was:'{source}'", message(&ctx, e))),
-            }
+            // Statements. With `let`, `const` or `class` at the top they go in a
+            // block, or the second variant would fail with "redeclaration";
+            // without, they run as a plain program so that a function declared
+            // here is visible to the other expressions, as upstream.
+            Ok(Program::Statements(if super::js::has_lexical_declaration(source) {
+                format!("\"use strict\";{{\n{source}\n}}")
+            } else {
+                format!("\"use strict\";\n{source}")
+            }))
         })?;
         self.programs.push(program);
         Ok(self.programs.len() - 1)
@@ -279,17 +402,21 @@ impl Quick {
     }
 
     pub fn set_global(&mut self, name: &str, value: &Value) {
-        self.context.with(|ctx| {
-            if let Ok(v) = to_js(&ctx, value) {
-                let _ = ctx.globals().set(name, v);
-            }
-        });
+        let done = self.context.with(|ctx| to_js(&ctx, value).and_then(|v| ctx.globals().set(name, v)).is_ok());
+        if !done && self.broken.is_none() {
+            // Carrying on would evaluate against the previous value: the
+            // samples of another trio or family.
+            self.broken = Some(format!("QuickJS could not set `{name}` (out of memory?)"));
+        }
     }
 
     pub fn run(&mut self, id: usize, host: &mut dyn Host) -> JsResult<Value> {
+        if let Some(why) = &self.broken {
+            return Err(JsError { msg: why.clone(), unsupported: true });
+        }
         let _guard = HostGuard::new(host);
         let program = &self.programs[id];
-        self.context.with(|ctx| {
+        let result = self.context.with(|ctx| {
             let result: rquickjs::Result<rquickjs::Value> = match program {
                 Program::Function(f) => f.clone().restore(&ctx).and_then(|f| f.call(())),
                 Program::Statements(source) => ctx.eval(source.as_str()),
@@ -300,10 +427,36 @@ impl Quick {
                     ctx.eval_with_options(source.as_str(), options)
                 }
             };
-            match result.catch(&ctx) {
+            let outcome = match result.catch(&ctx) {
                 Ok(v) => Ok(from_js(&v)),
-                Err(e) => Err(JsError::new(message(&ctx, e))),
+                Err(e) => {
+                    let null = matches!(&e, CaughtError::Value(v) if v.is_null());
+                    let text = message(&ctx, e);
+                    Err((text, null))
+                }
+            };
+            // Promise reactions and async functions: run what was queued, so
+            // that it is freed. Nothing waits for their results; a job that
+            // throws is dropped and the next ones still run.
+            for _ in 0..MAX_FAILED_JOBS {
+                if ctx.drain_jobs().is_ok() {
+                    break;
+                }
             }
-        })
+            outcome
+        });
+        match result {
+            Ok(v) => Ok(v),
+            Err((text, null)) => {
+                // QuickJS throws null when it cannot even allocate the error.
+                let usage = self._runtime.memory_usage().malloc_size as usize;
+                if out_of_memory(&text) || (null && usage > self.memory_limit / 10 * 9) {
+                    let why = format!("QuickJS ran out of memory (limit {} MiB; SLIVAR_QUICKJS_MEMORY_MB changes it)", self.memory_limit >> 20);
+                    self.broken = Some(why.clone());
+                    return Err(JsError { msg: why, unsupported: true });
+                }
+                Err(JsError::new(text))
+            }
+        }
     }
 }

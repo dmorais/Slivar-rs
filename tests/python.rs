@@ -188,7 +188,7 @@ fn quickjs_is_chosen_when_the_native_engine_refuses_a_file() {
 fn quickjs_and_python_do_not_mix() {
     let (code, _, stderr) = eval(&["--js-engine", "quickjs", "--py", "tests/python/functions.py", "1"]);
     assert_eq!(code, 1);
-    assert!(stderr.contains("QuickJS"), "{stderr}");
+    assert!(stderr.contains("cannot be combined with Python"), "{stderr}");
 }
 
 /// `let` and `const` in a command-line expression are new for every
@@ -205,4 +205,105 @@ fn quickjs_let_is_scoped_to_one_evaluation() {
     assert!(stderr.contains("using the QuickJS engine"), "{stderr}");
     assert!(!stderr.contains("redeclaration"), "{stderr}");
     assert!(stderr.contains("wrote 2 variants"), "{stderr}");
+}
+
+fn expr_run(args: &[&str]) -> (i32, String, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_slivar-rs"))
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .env("SLIVAR_QUIET", "1")
+        .args(["expr", "-v", "tests/data/review/base.vcf", "-p", "tests/data/review/base.ped"])
+        .args(args)
+        .output()
+        .unwrap();
+    let records: String = String::from_utf8_lossy(&out.stdout).lines().filter(|l| !l.starts_with('#')).map(|l| format!("{l}\n")).collect();
+    (out.status.code().unwrap_or(-1), records, String::from_utf8_lossy(&out.stderr).into_owned())
+}
+
+/// Findings of the review of the QuickJS fallback: each of these gave a
+/// result different from upstream, without an error.
+#[test]
+fn quickjs_review_findings_stay_fixed() {
+    // Deep recursion is an error, not a crash of the process.
+    let (code, out, _) = eval(&["--js-engine", "quickjs", "(function f(){ f() })()", "function g(n){return n==0?0:1+g(n-1)}; g(5000)"]);
+    assert_eq!(code, 0);
+    assert!(out[0].starts_with("ERROR: RangeError"), "{out:?}");
+    assert_eq!(out[1], "5000");
+
+    // An assignment to a slivar object is seen by the next expression.
+    let (code, assigned, _) = expr_run(&["--js-engine", "quickjs", "--trio", "a:kid.DP = 1000; true", "--trio", "b:kid.DP > 500"]);
+    assert_eq!(code, 0);
+    assert_eq!(assigned.lines().filter(|l| l.contains(";b=kid") || l.contains("\tb=kid")).count(), assigned.lines().count(), "{assigned}");
+    // An invented INFO field lasts across variants; an overwritten one does not.
+    let (_, kept, _) = expr_run(&["--js-engine", "quickjs", "--info", "'zz' in INFO || (INFO.zz = 1, false)"]);
+    assert_eq!(kept.lines().count(), 9, "{kept}");
+    let (_, lapsed, _) = expr_run(&["--js-engine", "quickjs", "--info", "INFO.DP == 5 || (INFO.DP = 5, false)"]);
+    // Upstream writes the same four: the three records whose DP is 5, and one without DP, where the read fails.
+    assert_eq!(lapsed.lines().map(|l| l.split('\t').take(2).collect::<Vec<_>>().join(":")).collect::<Vec<_>>(), ["chr1:400", "chr2:100", "chr2:200", "chr2:300"]);
+
+    // A function declared in one expression is visible to the others.
+    let (_, quick, stderr) = expr_run(&["--js-engine", "quickjs", "--info", "function hlp(x){ return x > 20 }; true", "--trio", "t:hlp(kid.DP)"]);
+    let (_, native, _) = expr_run(&["--js-engine", "native", "--info", "function hlp(x){ return x > 20 }; true", "--trio", "t:hlp(kid.DP)"]);
+    assert!(!stderr.contains("hlp is not defined"), "{stderr}");
+    assert_eq!(quick, native);
+
+    // What is not a program is refused when loaded, as upstream does.
+    for bad in ["return true", "true }); (function(){ return true", "function(){ return true }", "{a: 1}.a", "new.target"] {
+        let (code, records, stderr) = expr_run(&["--js-engine", "quickjs", "--info", bad]);
+        assert_eq!((code, records.as_str()), (1, ""), "{bad}: {stderr}");
+    }
+
+    // The bridge's own functions are out of reach.
+    let (_, out, _) = eval(&["--js-engine", "quickjs", "typeof __slivar_get + typeof __slivar_has + typeof __slivar_proxy"]);
+    assert_eq!(out, ["undefinedundefinedundefined"]);
+
+    // Promise jobs run and are freed; arrays print as in the native engine.
+    let (_, out, _) = eval(&["--js-engine", "quickjs", "var seen = 0; Promise.resolve(4).then(function (v) { seen = v }); 1", "seen", "[1, 2, [3]]"]);
+    assert_eq!(out, ["1", "4", "1,2,3"]);
+}
+
+/// Reaching QuickJS's memory limit stops the run. Before, the samples of
+/// the previous family stayed in `fam` and the run went on with exit 0.
+#[test]
+fn quickjs_out_of_memory_stops_the_run() {
+    let dir = std::env::temp_dir().join(format!("slivar-rs-oom-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let js = dir.join("hog.js");
+    fs::write(&js, "var hog = [];\nfunction fill() {\n  try { while (true) { hog.push(new Array(4096).join('x') + hog.length) } } catch (e) { }\n  try { while (true) { hog.push('y' + hog.length) } } catch (e) { }\n  return true;\n}\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_slivar-rs"))
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .env("SLIVAR_QUIET", "1")
+        .env("SLIVAR_QUICKJS_MEMORY_MB", "32")
+        .args(["expr", "-v", "tests/data/review/base.vcf", "-p", "tests/data/review/base.ped", "--js-engine", "quickjs", "--js", js.to_str().unwrap(), "--family-expr", "f:fill() && fam[0].het"])
+        .output()
+        .unwrap();
+    let (code, stderr) = (out.status.code().unwrap_or(-1), String::from_utf8_lossy(&out.stderr).into_owned());
+    let records: String = String::from_utf8_lossy(&out.stdout).lines().filter(|l| !l.starts_with('#')).collect();
+    let _ = fs::remove_dir_all(&dir);
+    assert_eq!(code, 1, "{stderr}");
+    assert!(stderr.contains("out of memory"), "{stderr}");
+    assert_eq!(records, "");
+}
+
+/// `eval` chooses its engine as `expr` does.
+#[test]
+fn eval_falls_back_and_refuses_python_with_quickjs() {
+    let (code, out, stderr) = eval(&["let q = 3; q * 2"]);
+    assert_eq!((code, out), (0, vec!["6".to_string()]));
+    assert!(stderr.contains("using the QuickJS engine"), "{stderr}");
+    let (code, _, stderr) = eval(&["--js-engine", "quickjs", "--expr-lang", "py", "1"]);
+    assert_eq!(code, 1);
+    assert!(stderr.contains("cannot be combined with Python"), "{stderr}");
+}
+
+/// Two bugs of the native engine the same review found.
+#[test]
+fn native_to_fixed_and_array_comparison_match_upstream() {
+    let exprs = ["(1.45).toFixed(1)", "(0.615).toFixed(2)", "(10.235).toFixed(2)", "(2.5).toFixed(0)", "(-2.5).toFixed(0)", "(1.005).toFixed(2)", "'H' > ['G']", "[2] > 1", "[1,2] < 'a'"];
+    let want = ["1.4", "0.61", "10.23", "3", "-3", "1.00", "true", "true", "true"];
+    for engine in ["native", "quickjs"] {
+        let mut args = vec!["--js-engine", engine];
+        args.extend(exprs);
+        let (_, out, _) = eval(&args);
+        assert_eq!(out, want, "{engine}");
+    }
 }

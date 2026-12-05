@@ -33,11 +33,32 @@ pub fn run(args: &EvalArgs) -> Result<()> {
         Some(path) => Some(std::fs::read_to_string(path).with_context(|| format!("couldn't open functions file: {path}"))?),
         None => None,
     };
+    let lang = args.expr_lang.unwrap_or(if args.py.is_some() && args.js.is_none() { Lang::Py } else { Lang::Js });
+    let mut expressions = args.expressions.clone();
+    if let Some(path) = &args.file {
+        let text = std::fs::read_to_string(path).with_context(|| format!("couldn't open expressions file: {path}"))?;
+        expressions.extend(text.lines().filter(|l| !l.trim().is_empty() && !l.starts_with('#')).map(String::from));
+    }
+    let python = args.py.is_some() || lang == Lang::Py;
     let quickjs = match args.js_engine {
         crate::engine::JsEngine::Native => false,
         crate::engine::JsEngine::Quickjs => true,
-        crate::engine::JsEngine::Auto => args.py.is_none() && crate::engine::native_refusal(&[], js_code.as_deref()).is_some(),
+        // Only JavaScript can fall back; a run that uses Python stays native.
+        crate::engine::JsEngine::Auto if python => false,
+        crate::engine::JsEngine::Auto => {
+            let sources: Vec<&str> = expressions.iter().map(String::as_str).collect();
+            match crate::engine::native_refusal(&sources, js_code.as_deref()) {
+                Some(reason) => {
+                    eprintln!("[slivar-rs] using the QuickJS engine, which is slower: the native engine refused this JavaScript ({reason})");
+                    true
+                }
+                None => false,
+            }
+        }
     };
+    if quickjs && python {
+        anyhow::bail!("--js-engine quickjs cannot be combined with Python (--py, --expr-lang py)");
+    }
     let mut engine = if quickjs { Engine::with_quickjs().map_err(anyhow::Error::msg)? } else { Engine::new() };
     let mut host = NoHost;
     if let (Some(path), Some(code)) = (&args.js, js_code) {
@@ -48,12 +69,6 @@ pub fn run(args: &EvalArgs) -> Result<()> {
         let code = std::fs::read_to_string(path).with_context(|| format!("couldn't open functions file: {path}"))?;
         let program = engine.compile_py_file(&code).map_err(|e| anyhow::anyhow!("in {path}: {e}"))?;
         engine.run(&program, &mut host).map_err(|e| anyhow::anyhow!("in {path}: {e}"))?;
-    }
-    let lang = args.expr_lang.unwrap_or(if args.py.is_some() && args.js.is_none() { Lang::Py } else { Lang::Js });
-    let mut expressions = args.expressions.clone();
-    if let Some(path) = &args.file {
-        let text = std::fs::read_to_string(path).with_context(|| format!("couldn't open expressions file: {path}"))?;
-        expressions.extend(text.lines().filter(|l| !l.trim().is_empty() && !l.starts_with('#')).map(String::from));
     }
     use std::io::Write;
     let stdout = std::io::stdout();

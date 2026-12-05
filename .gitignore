@@ -2,3 +2,4 @@
 *.swp
 .DS_Store
 /.slivar-rs-repo.tar.gz
+/dist

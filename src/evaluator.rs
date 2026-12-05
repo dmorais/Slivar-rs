@@ -521,6 +521,8 @@ pub struct Evaluator {
     engine: Engine,
     /// Language of the command-line expressions.
     pub lang: crate::engine::Lang,
+    /// True when JavaScript runs in QuickJS.
+    quickjs: bool,
     shared: Shared,
     pv: PerVariant,
     info_expr: Option<Program>,
@@ -645,6 +647,7 @@ impl Evaluator {
             },
             pv: PerVariant::default(),
             lang: crate::engine::Lang::Js,
+            quickjs: config.quickjs,
             info_expr: None,
             trio_exprs: Vec::new(),
             group_exprs: Vec::new(),
@@ -822,6 +825,16 @@ impl Evaluator {
 
     }
 
+    /// What to try when the native JavaScript engine lacks a feature it only
+    /// meets while evaluating.
+    fn engine_hint(&self) -> &'static str {
+        if self.lang == crate::engine::Lang::Js && !self.quickjs {
+            "\n(--js-engine quickjs runs JavaScript the native engine lacks)"
+        } else {
+            ""
+        }
+    }
+
     /// Evaluate every expression on one variant. `nerrors` counts expression
     /// errors, which upstream tolerates up to a fraction of all variants.
     pub fn evaluate(&mut self, rec: &mut Record, nerrors: &mut usize) -> Result<Vec<ExResult>> {
@@ -829,11 +842,13 @@ impl Evaluator {
             g.annotate(rec)?;
         }
         self.prepare(rec)?;
+        self.engine.begin_variant();
         let pass_through = || vec![ExResult { name: String::new(), samples: Vec::new(), family_only: false }];
         if self.info_expr.is_none() && !self.has_sample_expressions() {
             return Ok(pass_through());
         }
 
+        let hint = self.engine_hint();
         let Evaluator { engine, shared, pv, info_expr, trio_exprs, group_exprs, family_exprs, trios, families, groups, .. } = self;
         let mut host = VariantHost { rec, shared, pv };
 
@@ -841,7 +856,7 @@ impl Evaluator {
             match engine.check(program, &mut host) {
                 Ok(true) => {}
                 Ok(false) => return Ok(Vec::new()),
-                Err(e) if e.unsupported => bail!("{e}\nin expression: {}", program.source),
+                Err(e) if e.unsupported => bail!("{e}{}\nin expression: {}", hint, program.source),
                 Err(e) => {
                     // Upstream passes the variant when the INFO expression errors.
                     eprintln!("[slivar] error evaluating info expression (this can happen if a field is missing):");
@@ -892,7 +907,7 @@ impl Evaluator {
                 match engine.check(&expr.program, &mut host) {
                     Ok(true) => matching.push(trio[0]),
                     Ok(false) => {}
-                    Err(e) if e.unsupported => bail!("{e}\nin expression: {}", expr.program.source),
+                    Err(e) if e.unsupported => bail!("{e}{}\nin expression: {}", hint, expr.program.source),
                     Err(e) => warn(&e, &expr.program.source, &host, nerrors),
                 }
             }
@@ -919,7 +934,7 @@ impl Evaluator {
                             None => bail!("group rows must have a sample in their first column"),
                         },
                         Ok(false) => {}
-                        Err(e) if e.unsupported => bail!("{e}\nin expression: {}", expr.program.source),
+                        Err(e) if e.unsupported => bail!("{e}{}\nin expression: {}", hint, expr.program.source),
                     Err(e) => warn(&e, &expr.program.source, &host, nerrors),
                     }
                 }
@@ -952,7 +967,7 @@ impl Evaluator {
                         }
                     }
                     Ok(false) => {}
-                    Err(e) if e.unsupported => bail!("{e}\nin expression: {}", expr.program.source),
+                    Err(e) if e.unsupported => bail!("{e}{}\nin expression: {}", hint, expr.program.source),
                     Err(e) => warn(&e, &expr.program.source, &host, nerrors),
                 }
             }

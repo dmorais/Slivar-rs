@@ -4,8 +4,7 @@
 #   the result), where upstream's engine follows ES5;
 # - `const` cannot be reassigned;
 # - methods newer than upstream's engine exist (padStart, includes, find);
-# - the fields of a slivar object cannot be listed, and hasOwnProperty asks
-#   for a field of that name.
+# - the fields of a slivar object cannot be listed.
 true; if(false){false}
 true; for(var i=0;i<2;i++){}
 const k = 1; k = 2; true
@@ -14,4 +13,3 @@ const k = 1; k = 2; true
 [1,2,3].find(function(x){return x>1}) == 2
 [1,2,3].findIndex(function(x){return x>1}) == 1
 Object.keys(INFO).length > 0
-INFO.hasOwnProperty('DP')

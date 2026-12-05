@@ -570,3 +570,18 @@ impl Lowerer<'_, '_> {
         })
     }
 }
+
+/// True when `source` declares `let`, `const` or a class at its top level
+/// (or cannot be parsed, where assuming so is the safe answer).
+pub fn has_lexical_declaration(source: &str) -> bool {
+    let allocator = Allocator::default();
+    let ret = Parser::new(&allocator, source, SourceType::script()).parse();
+    if ret.fatal_error || ret.diagnostics.has_errors() {
+        return true;
+    }
+    ret.program.body.iter().any(|stmt| match stmt {
+        js::Statement::VariableDeclaration(d) => !matches!(d.kind, js::VariableDeclarationKind::Var),
+        js::Statement::ClassDeclaration(_) => true,
+        _ => false,
+    })
+}

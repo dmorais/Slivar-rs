@@ -1,0 +1,91 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # Lint and the whole suite: unit tests, the golden cases recorded from
+  # upstream slivar, and the JavaScript and Python probes. No upstream
+  # binary or Python is needed; the expected outputs are in the repository.
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+
+  # The static binary people will run on clusters, tested as built.
+  linux-static:
+    needs: test
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: static
+      - run: scripts/build-static.sh --test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: slivar-rs-linux-${{ runner.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  # macOS minutes cost ten times Linux minutes on a private repository, so
+  # this runs for tags and when started by hand only.
+  macos:
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    needs: test
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --release --locked
+      - run: |
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          mkdir -p dist
+          cp target/release/slivar-rs "dist/slivar-rs-$version-aarch64-macos"
+          (cd dist && shasum -a 256 "slivar-rs-$version-aarch64-macos" > "slivar-rs-$version-aarch64-macos.sha256")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: slivar-rs-macos-ARM64
+          path: dist/*
+          if-no-files-found: error
+
+  # A tag v* publishes the binaries as a GitHub release.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux-static, macos]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

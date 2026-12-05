@@ -49,10 +49,12 @@ Checked against upstream slivar 0.3.4:
   floats, and 30,000 generated function calls, with CPython; what they found
   is fixed or listed under "Python functions".
 
-- QuickJS fallback: the 93 JavaScript `expr` cases give upstream's output
-  under `--js-engine quickjs` too, as do 507 of the 516 probe expressions
-  upstream accepts; the other nine are listed in
-  `tests/golden/js-probes-quickjs-known-differences.txt`.
+- QuickJS fallback: the 93 JavaScript `expr` cases the native engine runs
+  give upstream's output under `--js-engine quickjs` too, as do 508 of the
+  516 probe expressions upstream accepts; the other eight are listed in
+  `tests/golden/js-probes-quickjs-known-differences.txt`. An independent
+  review compared 8,771 further runs with upstream; what it found is fixed
+  or listed under "The QuickJS fallback".
 
 Not implemented yet: a Rust-source back end. `docs/benchmarks.md` has the
 timings that decide whether it is worth building.
@@ -99,23 +101,47 @@ loads this way. The choice is made once per run, for all expressions and
 
 What to know before relying on it:
 
-- It is slower on function-heavy runs: 11.9 s against 7.0 s for the seven
-  trio functions in `docs/benchmarks.md`, and 2.5 s against 2.0 s for an
+- It is slower on function-heavy runs: 12.4 s against 7.0 s for the seven
+  trio functions in `docs/benchmarks.md`, and 2.6 s against 2.0 s for an
   inline filter. It is still faster than upstream (20.2 s and 8.1 s).
 - The fallback is decided at load time only. A method the native engine
   lacks (`padStart`, `flatMap`) is found when first evaluated and stops the
-  run; pass `--js-engine quickjs` for such code.
+  run with a message that names `--js-engine quickjs`.
 - With `auto`, slivar-rs accepts JavaScript that upstream refuses (`let`,
   classes, destructuring). Use `--js-engine native` to check that a filter
   stays within what the native engine runs.
-- Nine probe expressions behave differently from upstream on purpose: a
-  trailing `if` or loop without a value resets the result of a statement
-  list (ES2015 completion values), `const` cannot be reassigned, methods
-  newer than upstream's engine exist, and `Object.keys(INFO)` is an error
-  where upstream lists the fields.
+- Assigning to `INFO`, `variant` or a sample (`INFO.x = 5`) works as
+  upstream: later expressions see the value, an invented name stays for the
+  following variants, an overwritten field lasts for its variant. The native
+  engine refuses such assignments.
+- Memory is limited to 1 GiB (`SLIVAR_QUICKJS_MEMORY_MB` changes it) and the
+  JavaScript stack to 8 MiB. Reaching the memory limit stops the run; too
+  deep a recursion is an ordinary per-variant error. As with upstream and
+  the native engine, nothing interrupts `while (true) {}`.
 - Python functions cannot be combined with `--js-engine quickjs`.
 - Per-variant error messages keep upstream's wording ("error from duktape")
   whichever engine produced them.
+
+Differences from upstream on JavaScript upstream accepts:
+
+- Numbers turned into text can differ in the last digit. QuickJS follows the
+  standard and rounds a tie to even where upstream's engine rounds up:
+  `String(variant.QUAL)` gave `125.58999633789062` against upstream's
+  `125.58999633789063` on 464 of 9,939 records of the test trio. Comparing
+  numbers is not affected; comparing or slicing their text is. The native
+  engine prints as upstream.
+- A trailing `if` or loop without a value resets the result of a statement
+  list (ES2015 completion values), and `const` cannot be reassigned.
+- Methods newer than upstream's engine exist (`includes`, `find`,
+  `padStart`), as do `Map`, `Symbol`, `Promise` and `globalThis`. Promise
+  callbacks run after the expression has returned its result.
+- `Object.keys(INFO)` and `for (k in INFO)` are errors where upstream lists
+  the fields.
+- With `let`, `const` or `class` at the top of a command-line expression,
+  a `function` declared in the same expression is not visible to the other
+  expressions.
+- `arguments` is defined inside an expression; an error caught with
+  `try`/`catch` is an `Error` object where upstream throws a bare value.
 
 ## Python functions
 
@@ -396,6 +422,26 @@ be absent needs a test first: `"AF" in INFO and INFO.AF < 0.01`.
     cargo clippy --all-targets -- -D warnings
 
 Requires a C compiler and zlib (htslib is compiled from source by `rust-htslib`).
+
+### Static Linux binary
+
+    scripts/build-static.sh --test
+
+builds a binary with no shared libraries, runs the whole test suite on it
+and leaves it in `dist/` with a SHA-256 file. It runs on any Linux of the
+same architecture with kernel 3.2 or newer, which covers the usual cluster
+images. It needs the static C library (`libc6-dev` on Debian and Ubuntu,
+`glibc-static` on RHEL and Rocky). Remote files (`http://`, `s3://`) are not
+supported by any build: htslib is compiled without libcurl.
+
+### Continuous integration
+
+`.github/workflows/ci.yml` runs on GitHub once the repository is pushed:
+lint and tests on every push and pull request, then the static build for
+x86-64 and arm64 with the tests run against the binary. A tag `v*` also
+builds and tests on macOS (arm64) and publishes the three binaries as a
+release. The macOS job is limited to tags because macOS minutes are billed
+at ten times the Linux rate on a private repository.
 
 ## Golden tests
 
