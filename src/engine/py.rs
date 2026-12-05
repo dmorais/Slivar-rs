@@ -313,7 +313,7 @@ impl Lowerer<'_, '_> {
         let result = build();
         let scope = self.scopes.pop().expect("scope pushed above");
         result?;
-        Ok(Rc::new(FuncDef { name: Rc::from(name), n_params: params.len(), n_slots: usize::from(scope.n), body: lowered, arity: Some((required, params.len())) }))
+        Ok(Rc::new(FuncDef { name: Rc::from(name), n_params: params.len(), n_slots: usize::from(scope.n), body: lowered, arity: Some((required, params.len())), self_slot: None }))
     }
 
     /// Default values are evaluated when the function is called, so only
@@ -568,7 +568,7 @@ impl Lowerer<'_, '_> {
         let result = self.comprehension_body(mode, elt, generators);
         let scope = self.scopes.pop().expect("scope pushed above");
         let body = result?;
-        let def = FuncDef { name: Rc::from("<comprehension>"), n_params: 1, n_slots: usize::from(scope.n), body, arity: Some((1, 1)) };
+        let def = FuncDef { name: Rc::from("<comprehension>"), n_params: 1, n_slots: usize::from(scope.n), body, arity: Some((1, 1)), self_slot: None };
         Ok(Expr::Call(Box::new(Expr::Function(Rc::new(def))), vec![first]))
     }
 
@@ -851,7 +851,7 @@ impl Lowerer<'_, '_> {
                         return self.unsupported(&format!("{name} used as a value (wrap it in a lambda)"), e);
                     }
                     let body = vec![Stmt::Return(Some(Expr::Py(PyOp::Call(b), vec![Expr::Var(VarRef::Local { depth: 0, slot: 0 })])))];
-                    return Ok(Expr::Function(Rc::new(FuncDef { name: Rc::from(name), n_params: 1, n_slots: 1, body, arity: Some((1, 1)) })));
+                    return Ok(Expr::Function(Rc::new(FuncDef { name: Rc::from(name), n_params: 1, n_slots: 1, body, arity: Some((1, 1)), self_slot: None })));
                 }
                 if name == "math" {
                     return self.unsupported("the math module as a value", e);

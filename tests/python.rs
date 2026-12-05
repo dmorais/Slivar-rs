@@ -307,3 +307,70 @@ fn native_to_fixed_and_array_comparison_match_upstream() {
         assert_eq!(out, want, "{engine}");
     }
 }
+
+/// Findings of the review of the fixes above.
+#[test]
+fn second_quickjs_review_findings_stay_fixed() {
+    for engine in ["native", "quickjs"] {
+        // toFixed: ties where one unit in the last place shows, large numbers, negative zero.
+        let (_, out, _) = eval(&["--js-engine", engine, "(5.818122863769531).toFixed(16)", "(943880328690368.1).toFixed(2)", "(1e21).toFixed(2)", "(-0).toFixed(2)", "(2.5).toFixed(0)", "(-0.001).toFixed(2)", "(999.5).toFixed(0)"]);
+        assert_eq!(out, ["5.8181228637695313", "943880328690368.13", "1e+21", "0.00", "3", "-0.00", "1000"], "{engine}");
+        // A slivar object cannot be turned into a number or a string, as upstream.
+        for expr in ["t:(kid < 1) == false", "t:kid + '' == 'x' || true", "t:[kid, mom].join() || true", "t:isNaN(kid) || true"] {
+            let (code, records, stderr) = expr_run(&["--js-engine", engine, "--trio", expr]);
+            assert_eq!(code, 0, "{engine} {expr}: {stderr}");
+            assert!(stderr.contains("TypeError"), "{engine} {expr}: {stderr}");
+            assert!(!records.contains("t=kid"), "{engine} {expr}: {records}");
+        }
+        // Comparing two objects, or an object with null, converts nothing.
+        let (_, records, stderr) = expr_run(&["--js-engine", engine, "--trio", "t:kid != mom && kid != null && kid == kid"]);
+        assert!(!stderr.contains("TypeError"), "{engine}: {stderr}");
+        assert_eq!(records.lines().filter(|l| l.contains("t=")).count(), 10, "{engine}");
+        // A named function expression can call itself.
+        let (_, out, _) = eval(&["--js-engine", engine, "(function f(n){ return n < 2 ? 1 : n * f(n - 1) })(5)", "(function f(f){ return f })(3)", "typeof f"]);
+        assert_eq!(out, ["120", "3", "undefined"], "{engine}");
+        // A program that starts with a block is not an object literal.
+        let (_, records, _) = expr_run(&["--js-engine", engine, "--info", "{} -1 < variant.POS - 300"]);
+        assert_eq!(records.lines().count(), 6, "{engine}");
+    }
+
+    // Assigned properties lapse as upstream's do.
+    let (_, _, stderr) = expr_run(&["--js-engine", "quickjs", "--trio", "t:debug('@@' + variant.CHROM + variant.POS + ' ' + kid.id); kid.id = 'ZZ'; true"]);
+    let seen: Vec<&str> = stderr.lines().filter(|l| l.starts_with("@@")).collect();
+    assert_eq!(seen.len(), 20);
+    assert!(seen[2..].iter().all(|l| l.ends_with("ZZ")), "{seen:?}");
+    let (_, _, stderr) = expr_run(&["--js-engine", "quickjs", "--info", "if (variant.POS == 200) INFO.FS = 'W'; if (variant.POS != 500) debug('@@' + variant.CHROM + ':' + variant.POS + ' ' + ('FS' in INFO)); true"]);
+    assert!(stderr.contains("@@chr1:400 true") && stderr.contains("@@chr1:600 false"), "{stderr}");
+    let (_, records, _) = expr_run(&["--js-engine", "quickjs", "--info", "INFO.q = 1; delete INFO.q; delete INFO.nothere; !('q' in INFO)"]);
+    assert_eq!(records.lines().count(), 10);
+
+    // A result that refers to one array many times over is not copied without bound.
+    let (code, out, _) = eval(&["--js-engine", "quickjs", "var a = [1]; for (var i = 0; i < 9; i++) { a = [a, a, a, a, a, a, a, a, a, a] }; a", "1"]);
+    assert_eq!((code, out.len(), out[1].as_str()), (0, 2, "1"));
+}
+
+/// QuickJS failing to allocate even the error message is still "out of
+/// memory" and stops the run; an error that merely mentions the words is not.
+#[test]
+fn quickjs_out_of_memory_is_recognised() {
+    let run = |limit: &str, expr: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_slivar-rs"))
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .env("SLIVAR_QUIET", "1")
+            .env("SLIVAR_QUICKJS_MEMORY_MB", limit)
+            .args(["expr", "-v", "tests/data/review/base.vcf", "--js-engine", "quickjs", "--info", expr, "-o", "/dev/null"])
+            .output()
+            .unwrap();
+        (out.status.code().unwrap_or(-1), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    for n in [1000, 1071, 1078, 4096] {
+        let (code, stderr) = run("16", &format!("var a = []; if (variant.POS == 300 && variant.CHROM == 'chr1') while (true) {{ a.push(new Array({n}).join('x')) }}"));
+        assert_eq!(code, 1, "{n}: {stderr}");
+        assert!(stderr.contains("ran out of memory"), "{n}: {stderr}");
+    }
+    let (code, stderr) = run("16", "INFO['out of memory'] > 1");
+    assert_eq!(code, 0, "{stderr}");
+    let (code, stderr) = run("lots", "true");
+    assert_eq!(code, 1);
+    assert!(stderr.contains("SLIVAR_QUICKJS_MEMORY_MB"), "{stderr}");
+}

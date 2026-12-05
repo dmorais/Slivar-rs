@@ -101,8 +101,8 @@ loads this way. The choice is made once per run, for all expressions and
 
 What to know before relying on it:
 
-- It is slower on function-heavy runs: 12.4 s against 7.0 s for the seven
-  trio functions in `docs/benchmarks.md`, and 2.6 s against 2.0 s for an
+- It is slower on function-heavy runs: 12.5 s against 7.1 s for the seven
+  trio functions in `docs/benchmarks.md`, and 2.5 s against 2.0 s for an
   inline filter. It is still faster than upstream (20.2 s and 8.1 s).
 - The fallback is decided at load time only. A method the native engine
   lacks (`padStart`, `flatMap`) is found when first evaluated and stops the
@@ -110,14 +110,20 @@ What to know before relying on it:
 - With `auto`, slivar-rs accepts JavaScript that upstream refuses (`let`,
   classes, destructuring). Use `--js-engine native` to check that a filter
   stays within what the native engine runs.
-- Assigning to `INFO`, `variant` or a sample (`INFO.x = 5`) works as
-  upstream: later expressions see the value, an invented name stays for the
-  following variants, an overwritten field lasts for its variant. The native
-  engine refuses such assignments.
+- Assigning to `INFO`, `variant` or a sample (`INFO.x = 5`) follows
+  upstream: later expressions see the value; an invented name stays until a
+  variant brings a field of that name; an overwritten field lasts for its
+  variant; a pedigree attribute (`kid.id`, `kid.mom`) stays for good. Two
+  corners differ: an assigned genotype attribute (`alts`, `het`, `hom_ref`,
+  `hom_alt`, `unknown`) can lapse at another variant than upstream's, and a
+  string FORMAT field hidden without `--allow-fmt-strings` (`FT`), or a
+  FORMAT field absent from the record, is treated as an invented name. The
+  native engine refuses all such assignments.
 - Memory is limited to 1 GiB (`SLIVAR_QUICKJS_MEMORY_MB` changes it) and the
   JavaScript stack to 8 MiB. Reaching the memory limit stops the run; too
   deep a recursion is an ordinary per-variant error. As with upstream and
-  the native engine, nothing interrupts `while (true) {}`.
+  the native engine, nothing interrupts `while (true) {}`, nor a promise
+  callback that keeps scheduling itself.
 - Python functions cannot be combined with `--js-engine quickjs`.
 - Per-variant error messages keep upstream's wording ("error from duktape")
   whichever engine produced them.
@@ -136,7 +142,11 @@ Differences from upstream on JavaScript upstream accepts:
   `padStart`), as do `Map`, `Symbol`, `Promise` and `globalThis`. Promise
   callbacks run after the expression has returned its result.
 - `Object.keys(INFO)` and `for (k in INFO)` are errors where upstream lists
-  the fields.
+  the fields, as are `delete` of a real field, `Object.freeze(INFO)` and
+  `Object.defineProperty(INFO, ...)`.
+- In a command-line expression made of several statements, `this` is the
+  global object (upstream: undefined), and a `function` declared inside a
+  block is not visible after the block.
 - With `let`, `const` or `class` at the top of a command-line expression,
   a `function` declared in the same expression is not visible to the other
   expressions.
@@ -303,6 +313,9 @@ be absent needs a test first: `"AF" in INFO and INFO.AF < 0.01`.
   slivar-rs raises "unknown attribute" for that sample and variant instead,
   which counts as an expression error (the run stops if more than 20% of
   variants error after the first 1,000).
+- `Math.cbrt` differs from upstream in the last digit for about 7% of
+  inputs (`Math.cbrt(232)`); exact cubes such as 27 give the exact root.
+  Other `Math` functions use the C library of the build.
 - `tsv` without `-c`: upstream writes two empty cells after the INFO columns
   and trailing empty cells (one, plus one per `-g` file), so the values sit
   two columns to the right of their headers. slivar-rs writes rows that line
@@ -421,14 +434,16 @@ be absent needs a test first: `"AF" in INFO and INFO.AF < 0.01`.
     cargo test
     cargo clippy --all-targets -- -D warnings
 
-Requires a C compiler and zlib (htslib is compiled from source by `rust-htslib`).
+Requires a C compiler and libclang (`libclang-dev` on Debian and Ubuntu,
+`clang-devel` on RHEL and Rocky; Xcode's on macOS): `rust-htslib` compiles
+htslib and zlib from source and generates its bindings with bindgen.
 
 ### Static Linux binary
 
     scripts/build-static.sh --test
 
 builds a binary with no shared libraries, runs the whole test suite on it
-and leaves it in `dist/` with a SHA-256 file. It runs on any Linux of the
+and copies that same file to `dist/` with its SHA-256. It runs on any Linux of the
 same architecture with kernel 3.2 or newer, which covers the usual cluster
 images. It needs the static C library (`libc6-dev` on Debian and Ubuntu,
 `glibc-static` on RHEL and Rocky). Remote files (`http://`, `s3://`) are not
@@ -437,11 +452,14 @@ supported by any build: htslib is compiled without libcurl.
 ### Continuous integration
 
 `.github/workflows/ci.yml` runs on GitHub once the repository is pushed:
-lint and tests on every push and pull request, then the static build for
-x86-64 and arm64 with the tests run against the binary. A tag `v*` also
-builds and tests on macOS (arm64) and publishes the three binaries as a
-release. The macOS job is limited to tags because macOS minutes are billed
-at ten times the Linux rate on a private repository.
+lint and tests on pushes to `main` and on pull requests, then the static
+build for x86-64 and arm64 with the tests run against the binary. A tag
+equal to `v` plus the version in `Cargo.toml` also builds and tests on macOS
+(arm64) and attaches the three binaries to a draft release, which stays
+private until published by hand. The macOS job runs for tags and manual
+starts only, because macOS minutes are billed at ten times the Linux rate on
+a private repository. The workflow has not run yet: it cannot be tested
+before the repository is on GitHub.
 
 ## Golden tests
 

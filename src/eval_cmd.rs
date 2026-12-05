@@ -17,7 +17,7 @@ pub struct EvalArgs {
     /// language of the expressions [default: py with --py alone, otherwise js]
     #[arg(long = "expr-lang", value_enum)]
     pub expr_lang: Option<Lang>,
-    /// engine for JavaScript (auto: QuickJS when the native engine refuses the functions file)
+    /// engine for JavaScript (auto: QuickJS when the native engine refuses the functions file or an expression)
     #[arg(long = "js-engine", value_enum, default_value = "auto")]
     pub js_engine: crate::engine::JsEngine,
     /// read expressions from this file, one per line, instead of the command line
@@ -85,6 +85,7 @@ pub fn run(args: &EvalArgs) -> Result<()> {
                     Lang::Py => pyrt::repr_checked(&value).unwrap_or_else(|e| format!("ERROR: {e}")),
                     Lang::Js => value.to_js_string(),
                 },
+                Err(e) if e.unsupported && e.msg.starts_with(crate::engine::quick::OOM_PREFIX) => anyhow::bail!("{e}"),
                 Err(e) => format!("ERROR: {e}"),
             },
         };

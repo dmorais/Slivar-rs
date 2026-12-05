@@ -87,6 +87,10 @@ struct PerVariant {
 /// Decode one raw GT entry the way the upstream binary does. Padding of a
 /// haploid call in a diploid field becomes a large negative number.
 fn allele_value(raw: i32) -> i32 {
+    if raw == i32::MIN + 1 {
+        // The padding of a haploid call keeps htslib's marker, as upstream shows it.
+        return raw;
+    }
     (raw >> 1) - 1
 }
 
@@ -1001,7 +1005,7 @@ mod tests {
         assert_eq!(allele_value(0), -1); // missing
         assert_eq!(allele_value(2), 0); // REF, unphased
         assert_eq!(allele_value(5), 1); // first ALT, phased
-        assert_eq!(allele_value(i32::MIN + 1), -1073741825); // padding of a haploid call
+        assert_eq!(allele_value(i32::MIN + 1), -2147483647); // padding of a haploid call
 
         assert!(matches!(nums(&[3i32], true), Value::Num(n) if n == 3.0));
         assert!(matches!(nums(&[3i32], false), Value::Array(_)));

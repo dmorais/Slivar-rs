@@ -318,6 +318,10 @@ impl Engine {
                 let mut slots = args;
                 slots.truncate(c.def.n_params);
                 slots.resize(c.def.n_slots, Value::Undefined);
+                if let Some(slot) = c.def.self_slot {
+                    // A named function expression sees itself under its name.
+                    slots[usize::from(slot)] = callee.clone();
+                }
                 let env = Rc::new(Env { slots: RefCell::new(slots), parent: c.env.clone() });
                 self.depth += 1;
                 let was_tracking = std::mem::replace(&mut self.track, false);
@@ -336,6 +340,9 @@ impl Engine {
 
     fn call_native(&mut self, native: Native, args: &[Value], host: &mut dyn Host) -> JsResult<Value> {
         let first = args.first().cloned().unwrap_or(Value::Undefined);
+        if matches!(native, Native::ParseFloat | Native::ParseInt | Native::IsNaN | Native::IsFinite | Native::Number | Native::String) {
+            coercible(&first)?;
+        }
         Ok(match native {
             Native::Debug => {
                 let parts: Vec<String> = args.iter().map(Value::to_js_string).collect();
@@ -554,6 +561,9 @@ impl Engine {
                     return Ok(Value::str(self.read_var(*v, env).map(|v| v.type_of()).unwrap_or("undefined")));
                 }
                 let v = self.eval(x, env, host)?;
+                if matches!(op, UnOp::Neg | UnOp::Plus | UnOp::BitNot) {
+                    coercible(&v)?;
+                }
                 match op {
                     UnOp::Not => Value::Bool(!v.truthy()),
                     UnOp::Neg => Value::Num(-v.to_number()),
@@ -657,6 +667,19 @@ impl Engine {
     }
 
     fn binary(&mut self, op: BinOp, l: &Value, r: &Value, host: &mut dyn Host) -> JsResult<Value> {
+        match op {
+            BinOp::StrictEq | BinOp::StrictNe | BinOp::In => {}
+            // Two objects compare by identity, and an object is never equal
+            // to null or undefined: nothing is converted.
+            BinOp::Eq | BinOp::Ne
+                if matches!(l, Value::Null | Value::Undefined)
+                    || matches!(r, Value::Null | Value::Undefined)
+                    || (matches!(l, Value::Host(_) | Value::Array(_) | Value::Object(_)) && matches!(r, Value::Host(_) | Value::Array(_) | Value::Object(_))) => {}
+            _ => {
+                coercible(l)?;
+                coercible(r)?;
+            }
+        }
         Ok(match op {
             BinOp::Add => {
                 // String concatenation when either side is (or converts to) a string.
@@ -764,6 +787,7 @@ impl Engine {
             "indexOf" => Value::Num(items.iter().position(|v| v.strict_equals(&callback)).map(|i| i as f64).unwrap_or(-1.0)),
             "lastIndexOf" => Value::Num(items.iter().rposition(|v| v.strict_equals(&callback)).map(|i| i as f64).unwrap_or(-1.0)),
             "includes" => Value::Bool(items.iter().any(|v| v.strict_equals(&callback))),
+            "join" | "toString" if items.iter().any(|i| coercible(i).is_err()) => return err("TypeError: cannot string coerce Symbol"),
             "join" => {
                 let sep = if matches!(callback, Value::Undefined) { ",".to_string() } else { callback.to_js_string() };
                 Value::str(&join_values(&items, &sep))
@@ -1021,6 +1045,12 @@ impl Engine {
 
     fn call_method(&mut self, obj: &Value, name: &str, args: Vec<Value>, host: &mut dyn Host) -> JsResult<Value> {
         let arg = |i: usize| args.get(i).cloned().unwrap_or(Value::Undefined);
+        // String, number and Math methods convert their arguments.
+        if matches!(obj, Value::Str(_) | Value::Num(_) | Value::Host(HostObj::Math)) {
+            for a in &args {
+                coercible(a)?;
+            }
+        }
         match obj {
             Value::Array(a) => self.array_method(a, name, &args, host),
             Value::Str(s) => self.string_method(s, name, &args, host),
@@ -1135,17 +1165,62 @@ fn join_values(items: &[Value], sep: &str) -> String {
 /// an exact tie goes away from zero (Rust's formatter sends it to even).
 /// `1.45` is slightly below the tie and gives "1.4"; `2.5` is one and gives "3".
 fn to_fixed(n: f64, digits: usize) -> String {
-    if !n.is_finite() {
+    if !n.is_finite() || n.abs() >= 1e21 {
         return number_to_string(n);
+    }
+    if n == 0.0 {
+        // No sign for negative zero.
+        return format!("{:.digits$}", 0.0);
     }
     // n * 10^digits ends in exactly .5 only if n * 2^(digits + 1) is an odd
     // integer; multiplying by a power of two is exact.
     let k = n * 2f64.powi(digits as i32 + 1);
-    if digits <= 20 && k.abs() < 9007199254740992.0 && k.fract() == 0.0 && k % 2.0 != 0.0 {
-        let away = if n > 0.0 { n.next_up() } else { n.next_down() };
-        return format!("{away:.digits$}");
+    if digits <= 100 && k.abs() < 9007199254740992.0 && k.fract() == 0.0 && k % 2.0 != 0.0 {
+        // The exact expansion then ends with a 5 one place further: drop
+        // it and add one to the last digit kept.
+        let exact = format!("{:.*}", digits + 1, n.abs());
+        let mut out: Vec<u8> = exact.as_bytes()[..exact.len() - 1].to_vec();
+        if out.last() == Some(&b'.') {
+            out.pop();
+        }
+        let mut i = out.len();
+        loop {
+            if i == 0 {
+                out.insert(0, b'1');
+                break;
+            }
+            i -= 1;
+            match out[i] {
+                b'.' => {}
+                b'9' => out[i] = b'0',
+                d => {
+                    out[i] = d + 1;
+                    break;
+                }
+            }
+        }
+        let text = String::from_utf8(out).unwrap_or_default();
+        return if n < 0.0 { format!("-{text}") } else { text };
     }
     format!("{n:.digits$}")
+}
+
+/// slivar's own objects cannot be turned into a number or a string:
+/// upstream throws, and so `kid < 1` or `'' + INFO` is an error here too,
+/// not a quiet `false` or "[object Object]".
+fn coercible(v: &Value) -> JsResult<()> {
+    fn host_inside(v: &Value, depth: usize) -> bool {
+        match v {
+            Value::Host(HostObj::Math) => false,
+            Value::Host(_) => true,
+            Value::Array(a) if depth < 4 => a.try_borrow().map(|items| items.iter().any(|i| host_inside(i, depth + 1))).unwrap_or(false),
+            _ => false,
+        }
+    }
+    if host_inside(v, 0) {
+        return err("TypeError: cannot string coerce Symbol");
+    }
+    Ok(())
 }
 
 fn integer_to_radix(n: i64, radix: u32) -> String {

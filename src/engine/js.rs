@@ -130,7 +130,7 @@ impl Lowerer<'_, '_> {
             return self.unsupported("function declaration without a name", f.span);
         };
         let name = id.name.as_str().to_string();
-        let def = self.function(f)?;
+        let def = self.function_as(f, false)?;
         Ok(Stmt::Declare(self.resolve(&name), Some(Expr::Function(def))))
     }
 
@@ -157,6 +157,7 @@ impl Lowerer<'_, '_> {
         params: Vec<String>,
         statements: Option<&[js::Statement]>,
         expr_body: Option<&js::Expression>,
+        own_name: bool,
     ) -> Res<Rc<FuncDef>> {
         let mut scope = HashMap::new();
         for p in &params {
@@ -171,6 +172,14 @@ impl Lowerer<'_, '_> {
         for d in decls {
             let next = scope.len() as u16;
             scope.entry(d).or_insert(next);
+        }
+        // A named function expression can call itself by name, unless a
+        // parameter or a variable of its own uses the name.
+        let mut self_slot = None;
+        if own_name && !name.is_empty() && !scope.contains_key(name) {
+            let next = scope.len() as u16;
+            scope.insert(name.to_string(), next);
+            self_slot = Some(next);
         }
         let n_slots = scope.len();
         self.scopes.push(scope);
@@ -194,10 +203,14 @@ impl Lowerer<'_, '_> {
             Ok(body)
         })();
         self.scopes.pop();
-        Ok(Rc::new(FuncDef { name: Rc::from(name), n_params, n_slots, body: result?, arity: None }))
+        Ok(Rc::new(FuncDef { name: Rc::from(name), n_params, n_slots, body: result?, arity: None, self_slot }))
     }
 
     fn function(&mut self, f: &js::Function) -> Res<Rc<FuncDef>> {
+        self.function_as(f, true)
+    }
+
+    fn function_as(&mut self, f: &js::Function, expression: bool) -> Res<Rc<FuncDef>> {
         if f.generator || f.r#async {
             return self.unsupported("generator or async function", f.span);
         }
@@ -206,7 +219,7 @@ impl Lowerer<'_, '_> {
         let Some(body) = &f.body else {
             return self.unsupported("function without a body", f.span);
         };
-        self.build_function(&name, params, Some(&body.statements), None)
+        self.build_function(&name, params, Some(&body.statements), None, expression)
     }
 
     fn block(&mut self, s: &js::Statement) -> Res<Vec<Stmt>> {
@@ -547,10 +560,10 @@ impl Lowerer<'_, '_> {
                 let params = self.params(&a.params)?;
                 let def = match &a.body {
                     js::ArrowFunctionBody::FunctionBody(b) => {
-                        self.build_function("", params, Some(&b.statements), None)?
+                        self.build_function("", params, Some(&b.statements), None, false)?
                     }
                     other => match other.as_expression() {
-                        Some(e) => self.build_function("", params, None, Some(e))?,
+                        Some(e) => self.build_function("", params, None, Some(e), false)?,
                         None => return self.unsupported("arrow function body", a.span),
                     },
                 };

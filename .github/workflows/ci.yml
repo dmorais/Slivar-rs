@@ -24,11 +24,13 @@ jobs:
   test:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
+      # rust-htslib generates its bindings with bindgen, which needs libclang.
+      - run: sudo apt-get update && sudo apt-get install -y libclang-dev
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
 
@@ -40,13 +42,14 @@ jobs:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
           key: static
+      - run: sudo apt-get update && sudo apt-get install -y libclang-dev
       - run: scripts/build-static.sh --test
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: slivar-rs-linux-${{ runner.arch }}
           path: dist/*
@@ -57,9 +60,9 @@ jobs:
   macos:
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     needs: test
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --release --locked
@@ -68,13 +71,14 @@ jobs:
           mkdir -p dist
           cp target/release/slivar-rs "dist/slivar-rs-$version-aarch64-macos"
           (cd dist && shasum -a 256 "slivar-rs-$version-aarch64-macos" > "slivar-rs-$version-aarch64-macos.sha256")
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: slivar-rs-macos-ARM64
           path: dist/*
           if-no-files-found: error
 
-  # A tag v* publishes the binaries as a GitHub release.
+  # A tag v<version of Cargo.toml> prepares a release with the binaries. It
+  # is a draft: nothing is public until someone publishes it on GitHub.
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [linux-static, macos]
@@ -82,10 +86,18 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v6
+      - name: The tag must be the version in Cargo.toml
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "tag $GITHUB_REF_NAME does not match Cargo.toml version $version" >&2
+            exit 1
+          fi
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
-      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes --draft
         env:
           GH_TOKEN: ${{ github.token }}

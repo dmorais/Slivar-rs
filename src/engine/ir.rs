@@ -221,6 +221,9 @@ pub struct FuncDef {
     /// Python functions check the number of arguments: (required, total).
     /// JavaScript functions accept any number.
     pub arity: Option<(usize, usize)>,
+    /// For a named function expression: the local slot that holds the
+    /// function itself, so that it can call itself.
+    pub self_slot: Option<u16>,
 }
 
 /// A lowered top-level program: a user expression or a functions file.
