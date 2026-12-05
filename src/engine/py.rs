@@ -548,6 +548,9 @@ impl Lowerer<'_, '_> {
         if generators.iter().any(|g| g.is_async) {
             return self.unsupported("async comprehensions", node);
         }
+        if generators.len() > 100 {
+            return self.unsupported("a comprehension with more than 100 'for' clauses", node);
+        }
         // As in Python, the first iterable belongs to the enclosing scope
         // (`[x for x in x]` reads the outer x); it is passed in as an argument.
         let first = Expr::Py(PyOp::Iter, vec![self.expr(&generators[0].iter)?]);
@@ -934,12 +937,16 @@ impl Lowerer<'_, '_> {
             }
             ast::Expr::Lambda(l) => Expr::Function(self.function("<lambda>", &l.args, Err(&l.body), e)?),
             ast::Expr::Dict(d) => {
+                if d.keys.len() > 50_000 {
+                    return self.unsupported("a dictionary with more than 50,000 keys", e);
+                }
                 let mut props = Vec::new();
+                let mut seen = std::collections::HashSet::new();
                 for (k, v) in d.keys.iter().zip(&d.values) {
                     let Some(ast::Expr::Constant(ast::ExprConstant { value: ast::Constant::Str(key), .. })) = k else {
                         return self.unsupported("a dictionary key that is not a string literal (add it with d[key] = value)", e);
                     };
-                    if props.iter().any(|(name, _): &(Rc<str>, Expr)| &**name == key.as_str()) {
+                    if !seen.insert(key.as_str()) {
                         return self.unsupported("the same dictionary key twice", e);
                     }
                     props.push((Rc::from(key.as_str()), self.expr(v)?));

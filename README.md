@@ -40,8 +40,8 @@ Checked against upstream slivar 0.3.4:
   the two text entries that hold a version and a date. Upstream reads them
   and produces identical annotations.
 
-- Python: 444 expressions give the same result as CPython 3.13, apart from
-  66 that are refused or differ on purpose
+- Python: 450 expressions give the same result as CPython 3.13, apart from
+  70 that are refused or differ on purpose
   (`tests/python/probes-known-differences.txt`), and 52 `expr` runs written
   in Python select exactly the variants upstream selects with the equivalent
   JavaScript (`tests/golden/py-cases.txt`). Two independent reviews compared
@@ -162,7 +162,8 @@ Refused when the file is loaded:
 - integer literals beyond 2**53
 - expressions or statements nested more than 10,000 deep; this counts the
   terms of one long sum or `and`/`or` chain, and the branches of an `elif`
-  chain
+  chain; a comprehension with more than 100 `for` clauses; a dictionary
+  literal with more than 50,000 keys
 - names that belong to the JavaScript side (`parseInt`, `Math`, ...)
 
 Two things cannot be recognised in the source. `%` formatting where the left
@@ -200,9 +201,15 @@ and tuples are lists:
   memory, and the program then stops.
 - Lists or dictionaries nested more than 50,000 deep cannot be printed or
   compared (RecursionError). A list that contains itself prints as
-  `[1, [...]]`, as in CPython.
-- NaN: `math.nan in [math.nan]` is false here, a dictionary holding a NaN
-  is not equal to itself, and `sorted` may order NaNs differently.
+  `[1, [...]]`, as in CPython. Data nested millions of levels deep (a loop
+  doing `x = [x]` five million times) ends the program when it is released.
+- A dictionary key that is not a string is never found: `(1, 2) in d` is
+  false and `d.get([1], 0)` is 0, where CPython raises TypeError for a list;
+  `d[(1, 2)]` is a KeyError. A dictionary built by a `--js` file is not
+  subject to the 50,000-key limit.
+- NaN: `math.nan in [math.nan]` is false here, and two separate lists or
+  dictionaries that each hold `math.nan` are not equal (CPython compares the
+  NaN object with itself and says true).
 - Negative zero: `0 * -1` is -0.0 here, which shows with the `f`, `e` and `%`
   formats (`f"{0 * -1:.1f}"` is `-0.0`).
 - A generator expression is built in full before `sum`, `min`, `max`,

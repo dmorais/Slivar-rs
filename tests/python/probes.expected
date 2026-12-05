@@ -442,3 +442,9 @@ ERROR: TypeError
 ERROR: TypeError
 ERROR: TypeError
 [300, 1000, 1000]
+[False, 5, 0]
+ERROR: KeyError
+1.79769313e+308
+ERROR: OverflowError
+[1e+308, -1.5e+308]
+[[0], [3, 12]]

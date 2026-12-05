@@ -261,6 +261,11 @@ pub fn py_repr(v: &Value) -> String {
     out
 }
 
+/// The repr of a result, for display; too long or too deep is an error.
+pub fn repr_checked(v: &Value) -> JsResult<String> {
+    text_of(v, true)
+}
+
 /// `str()` or `repr()` as a value: too long or too deep is an error.
 fn text_of(v: &Value, quoted: bool) -> JsResult<String> {
     if let Value::Str(s) = v {
@@ -541,7 +546,8 @@ fn contains(container: &Value, item: &Value, host: &mut dyn Host) -> JsResult<bo
         },
         Value::Object(o) => match item {
             Value::Str(k) => Ok(o.borrow().iter().any(|(key, _)| key == k)),
-            Value::Array(_) | Value::Object(_) => type_error(format!("unhashable type: '{}'", type_name(item))),
+            // Keys are strings; anything else is simply not there (a tuple
+            // is a list here, so CPython's "unhashable" cannot be told apart).
             _ => Ok(false),
         },
         Value::Host(h) => match item {
@@ -583,7 +589,6 @@ fn index(obj: &Value, key: &Value, host: &mut dyn Host) -> JsResult<Value> {
                 Some((_, v)) => Ok(v.clone()),
                 None => err(format!("KeyError: {}", repr_str(k))),
             },
-            Value::Array(_) | Value::Object(_) => type_error(format!("unhashable type: '{}'", type_name(key))),
             other => err(format!("KeyError: {} (dictionary keys are strings here)", py_repr(other))),
         },
         Value::Host(h) => match key {
@@ -839,6 +844,9 @@ pub fn builtin(engine: &mut Engine, f: PyBuiltin, args: &[Value], host: &mut dyn
                 return err(if n.is_nan() { "ValueError: cannot convert float NaN to integer" } else { "OverflowError: cannot convert float infinity to integer" });
             }
             let r = round(n, digits);
+            if r.is_infinite() && n.is_finite() {
+                return err("OverflowError: rounded value too large to represent");
+            }
             Value::Num(if is_none(arg(1)) { r + 0.0 } else { r })
         }
         Sum => {
@@ -1663,7 +1671,6 @@ fn dict_method(dict: &ObjectRef, name: &str, args: &[Value]) -> JsResult<Value> 
             n_args(1, 2)?;
             match &args[0] {
                 Value::Str(k) => lookup(k).unwrap_or_else(|| args.get(1).cloned().unwrap_or(Value::Null)),
-                unhashable @ (Value::Array(_) | Value::Object(_)) => return type_error(format!("unhashable type: '{}'", type_name(unhashable))),
                 _ => args.get(1).cloned().unwrap_or(Value::Null),
             }
         }

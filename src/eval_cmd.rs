@@ -1,7 +1,6 @@
 //! `eval`: evaluate expressions without a VCF, to try out a functions file.
 
 use crate::engine::interp::Engine;
-use crate::engine::value::Value;
 use crate::engine::{pyrt, Lang};
 use crate::evaluator::NoHost;
 use anyhow::{Context, Result};
@@ -56,7 +55,10 @@ pub fn run(args: &EvalArgs) -> Result<()> {
         let line = match compiled {
             Err(e) => format!("ERROR: {}", e.lines().next().unwrap_or("")),
             Ok(program) => match engine.run(&program, &mut host) {
-                Ok(value) => show(&value, lang),
+                Ok(value) => match lang {
+                    Lang::Py => pyrt::repr_checked(&value).unwrap_or_else(|e| format!("ERROR: {e}")),
+                    Lang::Js => value.to_js_string(),
+                },
                 Err(e) => format!("ERROR: {e}"),
             },
         };
@@ -64,11 +66,4 @@ pub fn run(args: &EvalArgs) -> Result<()> {
     }
     out.flush()?;
     Ok(())
-}
-
-fn show(value: &Value, lang: Lang) -> String {
-    match lang {
-        Lang::Py => pyrt::py_repr(value),
-        Lang::Js => value.to_js_string(),
-    }
 }

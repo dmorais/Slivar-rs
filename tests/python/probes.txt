@@ -456,3 +456,10 @@ math.pow(-8, 0.5)
 LIMITS.get([1])
 {"a": 1} in LIMITS
 len([c for c in "abc" * 100]), len(list("x" * 1000)), len(("a " * 1000).split())
+# ---- from the third review of M6 ----
+(1, 2) in LIMITS, LIMITS.get((1, 2), 5), [1] in LIMITS if False else 0
+LIMITS[(1, 2)]
+round(1.7976931348623157e308, -300)
+round(1.7976931348623157e308, -308)
+round(1e308, -307), round(-1.5e308, -306)
+[0 for a in [1] for a in [2] for a in [3]], [a + b + c for a in [1] for b in [a] for c in [b, 10]]
