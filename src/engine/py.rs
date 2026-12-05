@@ -78,7 +78,7 @@ const TYPE_NAMES: &[&str] = &["str", "int", "float", "bool", "list", "tuple", "d
 
 /// Expressions may nest this deep; deeper ones are refused rather than
 /// risking the stack.
-const MAX_NESTING: usize = 2000;
+const MAX_NESTING: usize = 10_000;
 
 fn math_function(name: &str) -> Option<PyMath> {
     use PyMath::*;
@@ -236,8 +236,16 @@ impl Lowerer<'_, '_> {
 
     /// Where a name is stored when assigned: the current function, or a global at module level.
     fn store(&mut self, name: &str, node: &impl Ranged) -> Res<VarRef> {
-        if builtin(name).is_some() || rejected_builtin(name).is_some() || matches!(name, "math" | "dict") || JS_GLOBALS.contains(&name) || EXCEPTIONS.contains(&name) {
-            return self.unsupported(&format!("'{name}' is a built-in name and cannot be redefined"), node);
+        // Inside a function a local name may shadow anything, as in Python.
+        // At module level these names are resolved before user definitions,
+        // so a definition there would be ignored.
+        if self.scopes.is_empty() {
+            if JS_GLOBALS.contains(&name) {
+                return self.unsupported(&format!("'{name}' is defined by the JavaScript side and cannot be redefined at module level"), node);
+            }
+            if builtin(name).is_some() || rejected_builtin(name).is_some() || matches!(name, "math" | "dict") || EXCEPTIONS.contains(&name) {
+                return self.unsupported(&format!("'{name}' is a built-in name and cannot be redefined at module level"), node);
+            }
         }
         Ok(match self.scopes.last_mut() {
             Some(scope) => VarRef::Local { depth: 0, slot: scope.add(name) },
@@ -363,6 +371,16 @@ impl Lowerer<'_, '_> {
     }
 
     fn stmt(&mut self, s: &ast::Stmt, out: &mut Vec<Stmt>) -> Res<()> {
+        self.depth += 1;
+        if self.depth > MAX_NESTING {
+            return self.unsupported("statements nested this deep (a very long elif chain?)", s);
+        }
+        let result = self.stmt_inner(s, out);
+        self.depth -= 1;
+        result
+    }
+
+    fn stmt_inner(&mut self, s: &ast::Stmt, out: &mut Vec<Stmt>) -> Res<()> {
         match s {
             ast::Stmt::FunctionDef(f) => {
                 if !f.decorator_list.is_empty() {
@@ -702,7 +720,7 @@ impl Lowerer<'_, '_> {
                 if let Some((min, max)) = super::pyrt::method_arguments(attr) {
                     if args.len() < min || args.len() > max {
                         let expected = if min == max { format!("{max}") } else { format!("{min} to {max}") };
-                        return self.unsupported(&format!(".{attr}() with {} arguments (it takes {expected} here)", args.len()), c);
+                        return self.unsupported(&format!(".{attr}() with {} argument(s) (it takes {expected} here)", args.len()), c);
                     }
                 }
                 Ok(Expr::PyMethod(Box::new(obj), Rc::from(attr), args))

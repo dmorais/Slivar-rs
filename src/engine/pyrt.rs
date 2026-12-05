@@ -14,8 +14,11 @@ const MAX_LIST: f64 = 10_000_000.0;
 /// Strings longer than this many bytes are refused.
 const MAX_STR: f64 = 100_000_000.0;
 /// Nesting beyond this in a comparison or a printout is an error (a list
-/// that contains itself, or data nested absurdly deep).
-const MAX_NESTING: usize = 200;
+/// that contains itself, or data nested absurdly deep). CPython's own limit
+/// is of the same order.
+const MAX_NESTING: usize = 50_000;
+/// Dictionaries are association lists; this keeps their cost bounded.
+const MAX_DICT: usize = 50_000;
 
 fn memory_error<T>(what: &str) -> JsResult<T> {
     err(format!("MemoryError: {what} too large"))
@@ -69,10 +72,6 @@ fn num(v: &Value) -> Option<f64> {
 
 fn is_none(v: &Value) -> bool {
     matches!(v, Value::Undefined | Value::Null)
-}
-
-pub fn py_eq(a: &Value, b: &Value) -> bool {
-    eq_at(a, b, 0).unwrap_or(false)
 }
 
 /// Equality; an error when the values nest too deep to compare.
@@ -178,7 +177,10 @@ fn shortest_digits(n: f64) -> (String, i32) {
         if full_digits[k + 1..].bytes().all(|b| b == b'0') {
             let truncated = &full_digits[..k];
             let last = truncated.as_bytes()[k - 1] - b'0';
-            if last.is_multiple_of(2) {
+            // The lower candidate is only valid if it reads back as `n`
+            // (at a power of two the interval below is half as wide).
+            let reads_back = format!("{}e{}", truncated, exp - (k as i32 - 1)).parse::<f64>().is_ok_and(|v| v == n.abs());
+            if last.is_multiple_of(2) && reads_back {
                 digits = truncated.to_string();
             }
         }
@@ -255,19 +257,32 @@ fn repr_str(s: &str) -> String {
 
 pub fn py_repr(v: &Value) -> String {
     let mut out = String::new();
-    write_value(v, true, &mut Vec::new(), &mut out);
+    let _ = write_value(v, true, &mut std::collections::HashSet::new(), &mut out);
     out
 }
 
-pub fn py_str(v: &Value) -> String {
+/// `str()` or `repr()` as a value: too long or too deep is an error.
+fn text_of(v: &Value, quoted: bool) -> JsResult<String> {
+    if let Value::Str(s) = v {
+        if !quoted {
+            return Ok(s.to_string());
+        }
+    }
     let mut out = String::new();
-    write_value(v, false, &mut Vec::new(), &mut out);
-    out
+    write_value(v, quoted, &mut std::collections::HashSet::new(), &mut out)?;
+    if out.len() as f64 > MAX_STR {
+        return memory_error("string");
+    }
+    Ok(out)
 }
 
 /// Write `v` as Python prints it. `open` holds the containers being
-/// written, so one that contains itself prints as `[...]`.
-fn write_value(v: &Value, quoted: bool, open: &mut Vec<*const ()>, out: &mut String) {
+/// written, so one that contains itself prints as `[...]`. Writing stops
+/// with an error once the text or the nesting passes its limit.
+fn write_value(v: &Value, quoted: bool, open: &mut std::collections::HashSet<*const ()>, out: &mut String) -> JsResult<()> {
+    if out.len() as f64 > MAX_STR {
+        return memory_error("string");
+    }
     match v {
         Value::Undefined | Value::Null => out.push_str("None"),
         Value::Bool(true) => out.push_str("True"),
@@ -277,28 +292,34 @@ fn write_value(v: &Value, quoted: bool, open: &mut Vec<*const ()>, out: &mut Str
         Value::Str(s) => out.push_str(s),
         Value::Array(a) => {
             let id = Rc::as_ptr(a) as *const ();
-            if open.contains(&id) || open.len() > MAX_NESTING {
+            if open.contains(&id) {
                 out.push_str("[...]");
-                return;
+                return Ok(());
             }
-            open.push(id);
+            if open.len() > MAX_NESTING {
+                return err("RecursionError: maximum recursion depth exceeded while getting the repr of an object");
+            }
+            open.insert(id);
             out.push('[');
             for (i, item) in a.borrow().iter().enumerate() {
                 if i > 0 {
                     out.push_str(", ");
                 }
-                write_value(item, true, open, out);
+                write_value(item, true, open, out)?;
             }
             out.push(']');
-            open.pop();
+            open.remove(&id);
         }
         Value::Object(o) => {
             let id = Rc::as_ptr(o) as *const ();
-            if open.contains(&id) || open.len() > MAX_NESTING {
+            if open.contains(&id) {
                 out.push_str("{...}");
-                return;
+                return Ok(());
             }
-            open.push(id);
+            if open.len() > MAX_NESTING {
+                return err("RecursionError: maximum recursion depth exceeded while getting the repr of an object");
+            }
+            open.insert(id);
             out.push('{');
             for (i, (k, item)) in o.borrow().iter().enumerate() {
                 if i > 0 {
@@ -306,15 +327,16 @@ fn write_value(v: &Value, quoted: bool, open: &mut Vec<*const ()>, out: &mut Str
                 }
                 out.push_str(&repr_str(k));
                 out.push_str(": ");
-                write_value(item, true, open, out);
+                write_value(item, true, open, out)?;
             }
             out.push('}');
-            open.pop();
+            open.remove(&id);
         }
         Value::Closure(_) | Value::Native(_) => out.push_str("<function>"),
         Value::Host(_) => out.push_str("<object>"),
         Value::Regex(_) => out.push_str("<regex>"),
     }
+    Ok(())
 }
 
 fn chars(s: &str) -> Vec<Value> {
@@ -326,7 +348,13 @@ fn chars(s: &str) -> Vec<Value> {
 pub fn iterate(v: &Value) -> JsResult<Vec<Value>> {
     match v {
         Value::Array(a) => Ok(a.borrow().clone()),
-        Value::Str(s) => Ok(chars(s)),
+        Value::Str(s) => {
+            // One list item per character: the list limit applies.
+            if s.len() as f64 > MAX_LIST && s.chars().count() as f64 > MAX_LIST {
+                return memory_error("list");
+            }
+            Ok(chars(s))
+        }
         Value::Object(o) => Ok(o.borrow().iter().map(|(k, _)| Value::Str(k.clone())).collect()),
         other => type_error(format!("'{}' object is not iterable", type_name(other))),
     }
@@ -499,13 +527,21 @@ pub fn binary(op: PyOp, a: &Value, b: &Value, host: &mut dyn Host) -> JsResult<V
 
 fn contains(container: &Value, item: &Value, host: &mut dyn Host) -> JsResult<bool> {
     match container {
-        Value::Array(a) => Ok(a.borrow().iter().any(|v| py_eq(v, item))),
+        Value::Array(a) => {
+            for v in a.borrow().iter() {
+                if eq_checked(v, item)? {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }
         Value::Str(s) => match item {
             Value::Str(needle) => Ok(s.contains(&**needle)),
             other => type_error(format!("'in <string>' requires string as left operand, not {}", type_name(other))),
         },
         Value::Object(o) => match item {
             Value::Str(k) => Ok(o.borrow().iter().any(|(key, _)| key == k)),
+            Value::Array(_) | Value::Object(_) => type_error(format!("unhashable type: '{}'", type_name(item))),
             _ => Ok(false),
         },
         Value::Host(h) => match item {
@@ -570,8 +606,10 @@ pub fn set_index(obj: &Value, key: &Value, value: Value) -> JsResult<()> {
         Value::Object(o) => match key {
             Value::Str(k) => {
                 let mut map = o.borrow_mut();
+                let full = map.len() >= MAX_DICT;
                 match map.iter_mut().find(|(name, _)| name == k) {
                     Some(entry) => entry.1 = value,
+                    None if full => return err(format!("MemoryError: dictionary too large (more than {MAX_DICT} keys)")),
                     None => map.push((k.clone(), value)),
                 }
                 Ok(())
@@ -635,8 +673,8 @@ pub fn unary(op: PyOp, v: &Value) -> JsResult<Value> {
                 Ordering::Greater => return err(format!("ValueError: too many values to unpack (expected {n})")),
             }
         }
-        PyOp::Str => Value::str(&py_str(v)),
-        PyOp::Repr => Value::str(&py_repr(v)),
+        PyOp::Str => Value::str(&text_of(v, false)?),
+        PyOp::Repr => Value::str(&text_of(v, true)?),
         _ => return err(format!("internal error: {op:?} is not a unary operation")),
     })
 }
@@ -659,19 +697,43 @@ fn round(n: f64, digits: f64) -> f64 {
         return n;
     }
     if digits >= 0.0 {
-        let digits = digits.min(30.0) as usize;
-        format!("{n:.digits$}").parse().unwrap_or(n)
-    } else {
-        let scale = 10f64.powf(-digits);
-        if !scale.is_finite() {
-            return 0.0;
-        }
-        let q = n / scale;
-        let r = q.round();
-        // Ties go to the even neighbour.
-        let r = if (q - q.trunc()).abs() == 0.5 && r % 2.0 != 0.0 { r - q.signum() } else { r };
-        r * scale
+        // Rust rounds the exact binary value half to even, as CPython does.
+        let digits = digits.min(400.0) as usize;
+        return format!("{n:.digits$}").parse().unwrap_or(n);
     }
+    // Round the exact decimal expansion at a position left of the point.
+    let k = (-digits).min(400.0) as usize;
+    let exact = format!("{:.1100}", n.abs());
+    let (whole, fraction) = exact.split_once('.').unwrap_or((&exact, ""));
+    let padded = format!("{}{whole}", "0".repeat((k + 1).saturating_sub(whole.len())));
+    let (head, tail) = padded.split_at(padded.len() - k);
+    let rest_is_zero = tail[1..].bytes().all(|b| b == b'0') && fraction.bytes().all(|b| b == b'0');
+    let last_even = (head.as_bytes()[head.len() - 1] - b'0').is_multiple_of(2);
+    let up = match tail.as_bytes()[0] {
+        b'0'..=b'4' => false,
+        b'5' if rest_is_zero => !last_even,
+        _ => true,
+    };
+    let mut digits: Vec<u8> = head.bytes().collect();
+    if up {
+        let mut i = digits.len();
+        loop {
+            if i == 0 {
+                digits.insert(0, b'1');
+                break;
+            }
+            i -= 1;
+            if digits[i] == b'9' {
+                digits[i] = b'0';
+            } else {
+                digits[i] += 1;
+                break;
+            }
+        }
+    }
+    let text = format!("{}{}", String::from_utf8_lossy(&digits), "0".repeat(k));
+    let magnitude: f64 = text.parse().unwrap_or(0.0);
+    if n < 0.0 { -magnitude } else { magnitude }
 }
 
 /// Underscores are allowed only between two digits.
@@ -681,7 +743,7 @@ fn underscores_ok(t: &str) -> bool {
 }
 
 fn parse_int(text: &str) -> Option<f64> {
-    let t = text.trim_matches(is_space);
+    let t = text.trim();
     let digits = t.strip_prefix(['+', '-']).unwrap_or(t);
     if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit() || b == b'_') || !underscores_ok(digits) {
         return None;
@@ -690,7 +752,7 @@ fn parse_int(text: &str) -> Option<f64> {
 }
 
 fn parse_float(text: &str) -> Option<f64> {
-    let t = text.trim_matches(is_space);
+    let t = text.trim();
     match t.to_ascii_lowercase().as_str() {
         "nan" | "+nan" | "-nan" => return Some(f64::NAN),
         "inf" | "+inf" | "infinity" | "+infinity" => return Some(f64::INFINITY),
@@ -852,11 +914,12 @@ pub fn builtin(engine: &mut Engine, f: PyBuiltin, args: &[Value], host: &mut dyn
                 None => return type_error(format!("float() argument must be a string or a number, not '{}'", type_name(v))),
             },
         },
-        Str => Value::str(&if args.is_empty() { String::new() } else { py_str(one("str")?) }),
+        Str => Value::str(&if args.is_empty() { String::new() } else { text_of(one("str")?, false)? }),
         Bool => Value::Bool(args.first().is_some_and(truthy)),
         List => Value::array(if args.is_empty() { Vec::new() } else { iterate(one("list")?)? }),
         Print => {
-            host.debug(&args.iter().map(py_str).collect::<Vec<_>>().join(" "));
+            let parts = args.iter().map(|a| text_of(a, false)).collect::<JsResult<Vec<_>>>()?;
+            host.debug(&parts.join(" "));
             Value::Null
         }
     })
@@ -910,7 +973,7 @@ pub fn math(f: PyMath, args: &[Value]) -> JsResult<Value> {
         Isnan => Value::Bool(x.is_nan()),
         Isinf => Value::Bool(x.is_infinite()),
         Pow => {
-            if x == 0.0 && xs[1] < 0.0 || (x < 0.0 && xs[1].fract() != 0.0 && xs[1].is_finite()) {
+            if x == 0.0 && xs[1] < 0.0 && xs[1].is_finite() || (x < 0.0 && x.is_finite() && xs[1].fract() != 0.0 && xs[1].is_finite()) {
                 return domain();
             }
             let r = x.powf(xs[1]);
@@ -931,7 +994,7 @@ pub fn nary(engine: &mut Engine, op: PyOp, args: &[Value], host: &mut dyn Host) 
             for a in args {
                 match a {
                     Value::Str(s) => out.push_str(s),
-                    other => out.push_str(&py_str(other)),
+                    other => out.push_str(&text_of(other, false)?),
                 }
                 if out.len() as f64 > MAX_STR {
                     return memory_error("string");
@@ -964,6 +1027,7 @@ pub struct Spec {
     fill: Option<char>,
     align: Option<char>,
     sign: char,
+    sign_given: bool,
     zero: bool,
     width: usize,
     comma: bool,
@@ -986,7 +1050,8 @@ pub fn parse_spec(spec: &str) -> Result<Spec, String> {
         i = 1;
     }
     let mut sign = '-';
-    if cs.get(i).is_some_and(|c| matches!(c, '+' | '-' | ' ')) {
+    let sign_given = cs.get(i).is_some_and(|c| matches!(c, '+' | '-' | ' '));
+    if sign_given {
         sign = cs[i];
         i += 1;
     }
@@ -1036,7 +1101,7 @@ pub fn parse_spec(spec: &str) -> Result<Spec, String> {
     if width > 10_000 || precision.is_some_and(|p| p > 300) {
         return Err(format!("a width or precision as large as in '{spec}'"));
     }
-    Ok(Spec { fill, align, sign, zero, width, comma, precision, ty })
+    Ok(Spec { fill, align, sign, sign_given, zero, width, comma, precision, ty })
 }
 
 /// A float with `precision` significant digits and no format type, as
@@ -1097,7 +1162,7 @@ pub fn format_spec(v: &Value, spec: &str) -> JsResult<String> {
         if !matches!(sp.ty, None | Some('s')) {
             return err(format!("ValueError: Unknown format code '{}' for object of type 'str'", sp.ty.unwrap_or('?')));
         }
-        if sp.sign != '-' || sp.comma || sp.align == Some('=') {
+        if sp.sign_given || sp.comma || sp.align == Some('=') {
             return err("ValueError: sign, ',' and '=' are not allowed in a string format specifier");
         }
         let text: String = match sp.precision {
@@ -1293,6 +1358,9 @@ fn string_method(s: &Rc<str>, name: &str, args: &[Value]) -> JsResult<Value> {
                         }
                         let end = rest.find(is_space).unwrap_or(rest.len());
                         out.push(rest[..end].to_string());
+                        if out.len() as f64 > MAX_LIST {
+                            return memory_error("list");
+                        }
                         rest = rest[end..].trim_start_matches(is_space);
                     }
                     out
@@ -1307,6 +1375,9 @@ fn string_method(s: &Rc<str>, name: &str, args: &[Value]) -> JsResult<Value> {
                         }
                         let start = rest.char_indices().rev().find(|(_, c)| is_space(*c)).map_or(0, |(i, c)| i + c.len_utf8());
                         out.push(rest[start..].to_string());
+                        if out.len() as f64 > MAX_LIST {
+                            return memory_error("list");
+                        }
                         rest = rest[..start].trim_end_matches(is_space);
                     }
                     out.reverse();
@@ -1317,8 +1388,17 @@ fn string_method(s: &Rc<str>, name: &str, args: &[Value]) -> JsResult<Value> {
                     if sep.is_empty() {
                         return err("ValueError: empty separator");
                     }
+                    if limit.is_none() && s.len() as f64 > MAX_LIST && s.matches(sep).count() as f64 >= MAX_LIST {
+                        return memory_error("list");
+                    }
                     match (limit, name) {
-                        (None, _) => s.split(sep).map(String::from).collect(),
+                        (None, "split") => s.split(sep).map(String::from).collect(),
+                        // From the right, so overlapping separators match as in Python.
+                        (None, _) => {
+                            let mut v: Vec<String> = s.rsplit(sep).map(String::from).collect();
+                            v.reverse();
+                            v
+                        }
                         (Some(l), "split") => s.splitn(l + 1, sep).map(String::from).collect(),
                         (Some(l), _) => {
                             let mut v: Vec<String> = s.rsplitn(l + 1, sep).map(String::from).collect();
@@ -1328,6 +1408,9 @@ fn string_method(s: &Rc<str>, name: &str, args: &[Value]) -> JsResult<Value> {
                     }
                 }
             };
+            if parts.len() as f64 > MAX_LIST {
+                return memory_error("list");
+            }
             Value::array(parts.iter().map(|p| Value::str(p)).collect())
         }
         "splitlines" => {
@@ -1344,6 +1427,9 @@ fn string_method(s: &Rc<str>, name: &str, args: &[Value]) -> JsResult<Value> {
                         cs.next();
                     }
                     lines.push(Value::str(&line));
+                    if lines.len() as f64 > MAX_LIST {
+                        return memory_error("list");
+                    }
                     line.clear();
                     ended = true;
                 } else {
@@ -1490,6 +1576,9 @@ fn list_method(engine: &mut Engine, list: &ArrayRef, name: &str, args: &[Value],
             let len = list.borrow().len() as f64;
             let at = int_arg(&args[0], name)?;
             let at = if at < 0.0 { (at + len).max(0.0) } else { at.min(len) };
+            if len >= MAX_LIST {
+                return memory_error("list");
+            }
             list.borrow_mut().insert(at as usize, args[1].clone());
             Value::Null
         }
@@ -1507,7 +1596,13 @@ fn list_method(engine: &mut Engine, list: &ArrayRef, name: &str, args: &[Value],
         }
         "remove" | "index" => {
             n_args(1, 1)?;
-            let found = list.borrow().iter().position(|v| py_eq(v, &args[0]));
+            let mut found = None;
+            for (i, v) in list.borrow().iter().enumerate() {
+                if eq_checked(v, &args[0])? {
+                    found = Some(i);
+                    break;
+                }
+            }
             match (found, name) {
                 (Some(i), "remove") => {
                     list.borrow_mut().remove(i);
@@ -1520,7 +1615,11 @@ fn list_method(engine: &mut Engine, list: &ArrayRef, name: &str, args: &[Value],
         }
         "count" => {
             n_args(1, 1)?;
-            Value::Num(list.borrow().iter().filter(|v| py_eq(v, &args[0])).count() as f64)
+            let mut count = 0usize;
+            for v in list.borrow().iter() {
+                count += usize::from(eq_checked(v, &args[0])?);
+            }
+            Value::Num(count as f64)
         }
         "reverse" => {
             n_args(0, 0)?;
@@ -1564,6 +1663,7 @@ fn dict_method(dict: &ObjectRef, name: &str, args: &[Value]) -> JsResult<Value> 
             n_args(1, 2)?;
             match &args[0] {
                 Value::Str(k) => lookup(k).unwrap_or_else(|| args.get(1).cloned().unwrap_or(Value::Null)),
+                unhashable @ (Value::Array(_) | Value::Object(_)) => return type_error(format!("unhashable type: '{}'", type_name(unhashable))),
                 _ => args.get(1).cloned().unwrap_or(Value::Null),
             }
         }
@@ -1596,7 +1696,7 @@ fn dict_method(dict: &ObjectRef, name: &str, args: &[Value]) -> JsResult<Value> 
                 Some(v) => v,
                 None => {
                     let v = args.get(1).cloned().unwrap_or(Value::Null);
-                    dict.borrow_mut().push((k, v.clone()));
+                    set_index(&Value::Object(dict.clone()), &Value::Str(k), v.clone())?;
                     v
                 }
             }

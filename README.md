@@ -40,13 +40,14 @@ Checked against upstream slivar 0.3.4:
   the two text entries that hold a version and a date. Upstream reads them
   and produces identical annotations.
 
-- Python: 422 expressions give the same result as CPython 3.13, apart from
+- Python: 444 expressions give the same result as CPython 3.13, apart from
   66 that are refused or differ on purpose
   (`tests/python/probes-known-differences.txt`), and 52 `expr` runs written
   in Python select exactly the variants upstream selects with the equivalent
-  JavaScript (`tests/golden/py-cases.txt`). An independent reviewer compared
-  about 150,000 further expressions and 16,000 generated function calls with
-  CPython; what that found is fixed or listed under "Python functions".
+  JavaScript (`tests/golden/py-cases.txt`). Two independent reviews compared
+  about 700,000 further expressions, format specifications and printed
+  floats, and 30,000 generated function calls, with CPython; what they found
+  is fixed or listed under "Python functions".
 
 Not implemented yet: a fallback JavaScript engine for syntax the native one
 refuses, and a Rust-source back end.
@@ -154,10 +155,14 @@ Refused when the file is loaded:
   `splitlines(True)`, `int(x, base)`, `min(..., key=...)`), methods taken
   from a type (`str.lower`), any method not listed above
 - `isinstance` and `type`, `map` and `filter`, `divmod`, `pow`, `repr`, `ord`
-  and the other built-ins not listed above; redefining a built-in name
+  and the other built-ins not listed above; redefining a built-in name at
+  module level (inside a function a local variable may be called `id`,
+  `type` or `len`, as in Python)
 - `math` functions not listed above
 - integer literals beyond 2**53
-- expressions nested more than 2,000 deep
+- expressions or statements nested more than 10,000 deep; this counts the
+  terms of one long sum or `and`/`or` chain, and the branches of an `elif`
+  chain
 - names that belong to the JavaScript side (`parseInt`, `Math`, ...)
 
 Two things cannot be recognised in the source. `%` formatting where the left
@@ -188,13 +193,26 @@ and tuples are lists:
   sees it as it was when the loop started.
 - Inside an f-string, quotes must differ from the outer ones (the rule of
   Python 3.11 and earlier).
-- Lists hold at most 10 million items and strings 100 million bytes; beyond
-  that the operation is a MemoryError, also for a `range` that CPython would
-  not build in memory.
-- NaN: `math.nan in [math.nan]` is false here.
+- A list holds at most 10 million items, a string 100 million bytes and a
+  dictionary 50,000 keys; beyond that the operation is a MemoryError, also
+  for a `range` that CPython would not build in memory. The limits are per
+  value: a function that keeps hundreds of such values can still exhaust
+  memory, and the program then stops.
+- Lists or dictionaries nested more than 50,000 deep cannot be printed or
+  compared (RecursionError). A list that contains itself prints as
+  `[1, [...]]`, as in CPython.
+- NaN: `math.nan in [math.nan]` is false here, a dictionary holding a NaN
+  is not equal to itself, and `sorted` may order NaNs differently.
+- Negative zero: `0 * -1` is -0.0 here, which shows with the `f`, `e` and `%`
+  formats (`f"{0 * -1:.1f}"` is `-0.0`).
+- A generator expression is built in full before `sum`, `min`, `max`,
+  `sorted` or `join` sees it (`any` and `all` do stop early), so an error in
+  a later item is raised even when CPython would have failed earlier on
+  something else.
 - Text: `isdigit`, `int` and `float` accept ASCII digits only; `capitalize`
   and `title` follow Rust's Unicode case rules, which differ from CPython's
-  for a few letters (`"ß".capitalize()`).
+  for a few letters (`"ß".capitalize()`); `!r` escapes control and invisible
+  characters but not every code point CPython escapes.
 - An expression passes only if its value is `True`. `1`, a non-empty string
   or a non-empty list do not pass; wrap them in `bool(...)`.
 - `--js` and `--py` together: a function defined in both files is the

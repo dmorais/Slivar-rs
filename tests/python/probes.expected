@@ -420,3 +420,25 @@ ERROR: NameError
 ERROR: TypeError
 <function>
 '5 items'
+[5.960464477539063e-08, 1.1102230246251565e-16, 3.843071682022823e+17, 3.104408582051595e-10, 1.5e-323, 5e-324, 1.0000000000000002, 4.35, 0.7999999999999999]
+[502, '[[[[]]]]', 602, 1752]
+[True, False, False, True, True]
+[True, 1, 0, True]
+ERROR: RecursionError
+ERROR: RecursionError
+ERROR: RecursionError
+[[[1, 'snp'], 3], 3, [[0, 1, 2], ['a', 'b']]]
+[['a', ''], ['', 'a'], ['', '', ''], ['a', 'b', 'c'], ['ab', '']]
+ERROR: ValueError
+ERROR: ValueError
+ERROR: ValueError
+ERROR: ValueError
+[5, 1.5]
+[1e+308, 1e-320, 1200, 1400, -1300, 20, 20, 1000, 0, 1e+300]
+[inf, inf, 0, 1.4142135623730951]
+ERROR: ValueError
+ERROR: ValueError
+ERROR: TypeError
+ERROR: TypeError
+ERROR: TypeError
+[300, 1000, 1000]

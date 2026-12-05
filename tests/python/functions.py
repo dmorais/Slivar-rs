@@ -287,3 +287,36 @@ def in_place(n):
 
 def too_deep(n):
     return too_deep(n + 1)
+
+
+def deep(n):
+    x = []
+    for i in range(n):
+        x = [x]
+    return x
+
+
+def deep_dict(n):
+    d = {}
+    for i in range(n):
+        d = {"k": d}
+    return d
+
+
+def shadows(x):
+    id = x
+    type = "snp"
+    filter = [id, type]
+    len = 3
+    return [filter, len]
+
+
+def shadow_param(len, max):
+    return len + max
+
+
+def loop_shadow():
+    out = []
+    for id in range(3):
+        out.append(id)
+    return [out, [type for type in "ab"]]

@@ -84,7 +84,7 @@ fn unsupported_python_is_refused_at_load_time() {
         ("def f(x):\n  if x:\n    return 1\n   return 2\n", "line 4", "syntax error"),
         ("def f(x):\n    return f\"{x:x}\"\n", "line 2", "format type 'x'"),
         ("def f(x):\n    return \"%d\" % x\n", "line 2", "string formatting"),
-        ("def f(s):\n    return s.find(\"a\", 2)\n", "line 2", ".find() with 2 arguments"),
+        ("def f(s):\n    return s.find(\"a\", 2)\n", "line 2", ".find() with 2 argument(s)"),
         ("def f(xs):\n    return sorted(xs, key=str.lower)\n", "line 2", "str.lower"),
         ("def f(x):\n    return parseInt(x)\n", "line 2", "JavaScript"),
         ("def f(e):\n    raise e\n", "line 2", "raise"),
@@ -112,11 +112,30 @@ fn runaway_sizes_are_errors() {
         ("list(range(10 ** 12))", "MemoryError"),
         ("too_deep(0)", "RecursionError"),
         ("cyclic() == cyclic()", "RecursionError"),
+        ("cyclic() in [cyclic()]", "RecursionError"),
+        ("str(['a' * 10 ** 8] * 4)", "MemoryError"),
+        ("len(list('a' * 10 ** 8))", "MemoryError"),
+        ("len(('a ' * 5 * 10 ** 7).split())", "MemoryError"),
+        ("deep(60000) == deep(60000)", "RecursionError"),
     ] {
         let (code, out, stderr) = eval(&["--py", "tests/python/functions.py", expression]);
         assert_eq!(code, 0, "{expression}: {stderr}");
         assert!(out[0].starts_with(&format!("ERROR: {what}")), "{expression}: {out:?}");
     }
+}
+
+/// A dictionary is bounded, so filling one in a loop ends with an error.
+#[test]
+fn dictionaries_are_bounded() {
+    let dir = std::env::temp_dir().join(format!("slivar-rs-pyd-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("d.py");
+    fs::write(&path, "def fill(n):\n    d = {}\n    for i in range(n):\n        d[str(i)] = i\n    return len(d)\n").unwrap();
+    let (code, out, stderr) = eval(&["--py", path.to_str().unwrap(), "fill(1000)", "fill(60000)"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(out[0], "1000");
+    assert!(out[1].starts_with("ERROR: MemoryError"), "{out:?}");
+    let _ = fs::remove_dir_all(&dir);
 }
 
 /// The shipped Python functions are also valid CPython and load in slivar-rs.

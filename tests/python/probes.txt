@@ -433,3 +433,26 @@ Math
 ValueError("x")
 ValueError
 "%d items" % 5
+# ---- from the review of the M6 fixes ----
+2 ** -24, 2 ** -53, 2 ** 60 / 3, 1 / 3 * 2 ** -30, 5e-324 * 3, 2 ** -1074, 1.0000000000000002, 4.35, 0.1 + 0.7
+len(str(deep(250))), str(deep(3)), len(f"{deep(300)}"), len(str(deep_dict(250)))
+deep(250) == deep(250), deep(250) != deep(250), deep(250) == deep(251), deep(250) < deep(251), deep(1500) == deep(1500)
+deep(250) in [deep(250)], [deep(250)].count(deep(250)), [deep(250)].index(deep(250)), sorted([deep(251), deep(250)]) == [deep(250), deep(251)]
+cyclic() in [cyclic()]
+[cyclic()].count(cyclic())
+[cyclic()].index(cyclic())
+shadows(1), shadow_param(1, 2), loop_shadow()
+"aaa".rsplit("aa"), "aaa".split("aa"), "aaaa".rsplit("aa"), "a,b,c".rsplit(","), "abab".rsplit("ab", 1)
+f"{'a':-3}"
+f"{'a': 3}"
+int("0\x1f")
+float("\x1c1")
+int(" 5\t\n"), float("\n1.5 ")
+round(5e307, -308), round(1e-320, 330), round(1250, -2), round(1350, -2), round(-1250.5, -2), round(15, -1), round(25, -1), round(999, -3), round(499, -3), round(1e300, -299)
+math.pow(0.0, -math.inf), math.pow(-math.inf, 0.5), math.pow(-math.inf, -0.5), math.pow(2, 0.5)
+math.pow(0, -1)
+math.pow(-8, 0.5)
+[1] in LIMITS
+LIMITS.get([1])
+{"a": 1} in LIMITS
+len([c for c in "abc" * 100]), len(list("x" * 1000)), len(("a " * 1000).split())
