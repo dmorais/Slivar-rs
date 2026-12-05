@@ -1,0 +1,30 @@
+##fileformat=VCFv4.2
+##FILTER=<ID=PASS,Description="All filters passed">
+##FILTER=<ID=Lowé,Description="low quality">
+##contig=<ID=1,length=249250621>
+##contig=<ID=2,length=243199373>
+##source=test
+##INFO=<ID=DP,Number=1,Type=Integer,Description="Approximate read depth">
+##INFO=<ID=MQ,Number=1,Type=Float,Description="RMS Mapping Quality">
+##INFO=<ID=DB,Number=0,Type=Flag,Description="dbSNP Membership">
+##INFO=<ID=BCSQ,Number=.,Type=String,Description="fake bcftools CSQ Format: 'CONSEQUENCE|SYMBOL|TRANSCRIPT'">
+##INFO=<ID=ch,Number=.,Type=String,Description="samples">
+##INFO=<ID=ST,Number=1,Type=String,Description="a string">
+##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">
+##FORMAT=<ID=AD,Number=R,Type=Integer,Description="Allelic depths">
+##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Read depth">
+##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Genotype Quality">
+##FORMAT=<ID=PL,Number=G,Type=Integer,Description="PL">
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	HG002	HG003	HG004
+1	1000	.	A	C	50	PASS	DP=30;MQ=50;DB;BCSQ=missense|geneA|t1;ch=HG002;ST=abc	GT:AD:DP:GQ:PL	0/1:10,10:20:50:0,30,300	0/1:10,10:20:50:0,30,300	0/0:20,0:20:60:0,30,300
+1	1100	.	A	C	50	PASS	DP=31;MQ=51;BCSQ=missense|geneA|t1;ch=HG002;ST=def	GT:AD:DP:GQ:PL	0/1:10,10:20:50:0,30,300	0/0:20,0:20:60:0,30,300	0/1:10,10:20:50:0,30,300
+1	1200	.	G	T	50	PASS	DP=32;MQ=52;BCSQ=stop_gained|geneA|t1;ch=HG002	GT:AD:DP:GQ:PL	0/1:10,10:20:50:0,30,300	0/0:20,0:20:60:0,30,300	0/0:20,0:20:60:0,30,300
+1	1300	.	G	T	50	LowQ	DP=33;MQ=5;BCSQ=synonymous|geneB|t2;ch=HG002	GT:AD:DP:GQ:PL	0/1:10,10:20:50:0,30,300	0/1:10,10:20:50:0,30,300	0/0:20,0:20:60:0,30,300
+1	2000	.	A	C	50	PASS	DP=34;MQ=53;DB;BCSQ=missense|geneB|t2	GT:AD:DP:GQ:PL	0/0:20,0:20:60:0,30,300	0/0:20,0:20:60:0,30,300	1/1:0,20:20:70:0,30,300
+1	2100	.	A	G	50	Lowé	DP=35;MQ=54;BCSQ=missense|geneB|t2	GT:AD:DP:GQ:PL	0/0:20,0:20:60:0,30,300	0/0:20,0:20:60:0,30,300	1/1:0,20:20:70:0,30,300
+1	2200	.	C	G	50	PASS	DP=36;MQ=55;BCSQ=missense|geneB|t2	GT:AD:DP:GQ:PL	0/0:20,0:20:60:0,30,300	1/1:0,20:20:70:0,30,300	1/1:0,20:20:70:0,30,300
+1	2300	.	C	T	50	PASS	DP=37;MQ=56;BCSQ=intron|geneB|t2	GT:AD:DP:GQ:PL	1/1:0,20:20:70:0,30,300	0/0:20,0:20:60:0,30,300	0/0:20,0:20:60:0,30,300
+1	2400	.	T	G	50	PASS	DP=38;MQ=57;BCSQ=missense|geneB|t2;ch=HG002	GT:AD:DP:GQ:PL	0/1:10,10:20:50:0,30,300	0/1:10,10:20:50:0,30,300	0/0:20,0:20:60:0,30,300
+1	2500	.	T	C	50	PASS	DP=39;MQ=58;BCSQ=missense|geneB|t2;ch=HG002	GT:AD:DP:GQ:PL	0/1:10,10:20:50:0,30,300	0/0:20,0:20:60:0,30,300	0/1:10,10:20:50:0,30,300
+2	500	.	T	C	50	PASS	DP=40;MQ=58;BCSQ=missense|geneC|t3;ch=HG002	GT:AD:DP:GQ:PL	0/1:10,10:20:50:0,30,300	0/0:20,0:20:60:0,30,300	0/1:10,10:20:50:0,30,300
+2	600	.	T	C	50	PASS	DP=41;MQ=58;BCSQ=missense|geneC|t3;ch=HG002	GT:AD:DP:GQ:PL	0/1:10,10:20:50:0,30,300	0/1:10,10:20:50:0,30,300	0/0:20,0:20:60:0,30,300

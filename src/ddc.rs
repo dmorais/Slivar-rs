@@ -338,7 +338,11 @@ pub fn run(args: &DdcArgs) -> Result<()> {
             match info_types.get(&f).map(String::as_str) {
                 Some("Float" | "Integer") => infos.floats.add(&f),
                 Some("Flag") => infos.flags.add(&f),
-                Some(other) => println!("unknown type for:{f} {other}"),
+                Some(other) => {
+                    use std::io::Write;
+                    // A closed stdout must not stop the run.
+                    let _ = writeln!(std::io::stdout(), "unknown type for:{f} {other}");
+                }
                 None if f == "QUAL" => infos.floats.add(&f),
                 None => bail!("requested info field {f} not found in header"),
             }

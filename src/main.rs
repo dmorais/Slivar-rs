@@ -51,13 +51,28 @@ enum Command {
 pub const EVAL_STACK_BYTES: usize = 256 * 1024 * 1024;
 
 fn main() {
+    // A message that cannot be printed because the reader went away is not a
+    // crash: end quietly, with success for stdout and failure for stderr.
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let text = info.payload().downcast_ref::<String>().map(String::as_str).or_else(|| info.payload().downcast_ref::<&str>().copied()).unwrap_or("");
+        if text.starts_with("failed printing to stdout") {
+            std::process::exit(0);
+        }
+        if text.starts_with("failed printing to stderr") {
+            std::process::exit(1);
+        }
+        default_hook(info);
+    }));
+    // The program without a subcommand lists them and exits 1, as upstream.
+    let bare = std::env::args_os().count() <= 1;
     // Usage errors exit with 1, as upstream does (clap's own choice is 2).
     let cli = Cli::try_parse().unwrap_or_else(|e| {
         let _ = e.print();
         // `expr`, `make-gnotate` and `ddc` without arguments print their help
         // and succeed, as upstream does.
         let help_for_no_arguments = e.kind() == clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand;
-        std::process::exit(i32::from(e.use_stderr() && !help_for_no_arguments))
+        std::process::exit(i32::from(bare || (e.use_stderr() && !help_for_no_arguments)))
     });
     let worker = std::thread::Builder::new()
         .stack_size(EVAL_STACK_BYTES)

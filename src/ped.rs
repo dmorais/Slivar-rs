@@ -107,7 +107,8 @@ pub fn parse_ped_str(text: &str) -> Result<Vec<Sample>> {
 }
 
 pub fn parse_ped(path: &str) -> Result<Vec<Sample>> {
-    let text = fs::read_to_string(path).with_context(|| format!("couldn't open ped file: {path}"))?;
+    // Ids that are not UTF-8 are accepted; the odd bytes are replaced.
+    let text = fs::read(path).map(|b| String::from_utf8_lossy(&b).into_owned()).with_context(|| format!("couldn't open ped file: {path}"))?;
     parse_ped_str(&text).with_context(|| format!("while parsing ped file: {path}"))
 }
 

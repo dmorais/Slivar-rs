@@ -182,7 +182,7 @@ pub fn run(args: &TsvArgs) -> Result<()> {
     let descriptions: Vec<HashMap<String, String>> = args
         .gene_description
         .iter()
-        .map(|p| std::fs::read_to_string(p).map(|t| parse_gene_descriptions(&t)).with_context(|| format!("couldn't open gene description file: {p}")))
+        .map(|p| std::fs::read(p).map(|b| parse_gene_descriptions(&String::from_utf8_lossy(&b))).with_context(|| format!("couldn't open gene description file: {p}")))
         .collect::<Result<_>>()?;
 
     let mut header = vec!["mode".to_string(), "family_id".into(), "sample_id".into(), "chr:pos:ref:alt".into(), format!("genotype{extra}")];
@@ -194,7 +194,7 @@ pub fn run(args: &TsvArgs) -> Result<()> {
     }
 
     let impact_order: ImpactOrder = match args.impact_order.as_deref().filter(|p| !p.is_empty()) {
-        Some(path) => impact::parse_order(&std::fs::read_to_string(path).with_context(|| format!("couldn't open impact order file: {path}"))?),
+        Some(path) => impact::parse_order(&std::fs::read(path).map(|b| String::from_utf8_lossy(&b).into_owned()).with_context(|| format!("couldn't open impact order file: {path}"))?),
         None => impact::default_order(),
     };
 

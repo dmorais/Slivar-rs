@@ -67,7 +67,7 @@ pub fn parse_groups_str(text: &str, sample_ids: &[String]) -> Result<Vec<Group>>
 }
 
 pub fn parse_groups(path: &str, sample_ids: &[String]) -> Result<Vec<Group>> {
-    let text = std::fs::read_to_string(path).with_context(|| format!("couldn't open group file: {path}"))?;
+    let text = std::fs::read(path).map(|b| String::from_utf8_lossy(&b).into_owned()).with_context(|| format!("couldn't open group file: {path}"))?;
     parse_groups_str(&text, sample_ids).with_context(|| format!("while parsing group file: {path}"))
 }
 

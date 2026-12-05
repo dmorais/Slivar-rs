@@ -115,9 +115,15 @@ therefore does not load; a native `CSQs` built-in is planned.
 - `ddc` allele balance and GQ-from-PL at sites with several alternate
   alleles: upstream reads AD as two and PL as three values per sample.
   slivar-rs reads the sample's own values. A record without GT is skipped.
-- `ddc` and a sample without PL, when GQ has to be derived from PL: upstream
-  prints 0 or 1 from arithmetic on the missing-value marker; slivar-rs
-  prints the marker, -2147483648.
+- `ddc` and missing PL values, when GQ has to be derived from PL: upstream
+  does arithmetic on the missing-value marker and prints 0 or 1 for a sample
+  without PL, and the marker itself when only some values are missing.
+  slivar-rs uses the values that are present, and prints the marker,
+  -2147483648, when fewer than two are.
+- `ddc` allele balance with an unusual number of values: an AB field with
+  several values per sample, or AD with one or three values at a site with
+  one alternate allele. Upstream reads its neighbour's values; slivar-rs
+  reads the sample's own.
 - `ddc` copies these upstream behaviours on purpose: a missing integer
   FORMAT value appears in the page as -2147483648; when a requested FORMAT
   field is absent from a record, that trio's column gets no entry for it;
@@ -125,9 +131,22 @@ therefore does not load; a native `CSQs` built-in is planned.
   the kid's.
 - `ddc` escapes quotes and backslashes in sample ids; upstream writes them
   raw.
-- `duo-del` with depths above 65,535 at every sample of a site: upstream
-  prints `-nan`, slivar-rs `NaN`.
-- Exit codes: `--help` and `--version` exit 0 (upstream exits 1).
+- `duo-del` with depths above 65,535 at every sample of a site: the
+  normalised depth of that site is not a number. Upstream prints `-nan` or a
+  median taken from the other sites; slivar-rs prints `NaN`.
+- Exit codes: `slivar-rs --help`, `-h` and `--version` exit 0, where
+  upstream exits 1; `help` as a subcommand exists only in slivar-rs. Help for
+  a subcommand called without arguments goes to stderr (upstream: stdout).
+- Short options follow the usual conventions (`-s2`, `-as 2` are accepted;
+  upstream's parser refuses them), and `-s 1_0` is refused.
+- A Flag INFO field written with a value (`DB=1`): `tsv`, `ddc` and
+  `duo-del` treat it as not set, as upstream does. `expr` treats it as set,
+  where upstream stops with an error.
+- Text that is not UTF-8. Headers are read as they are. Elsewhere (sample
+  ids in the pedigree, contig names, INFO text copied into `tsv` or
+  `slivar_comphet`) an odd byte is replaced with the Unicode replacement
+  character in the output, and file paths must be valid UTF-8.
+- A closed output pipe (`| head`) ends the run quietly with exit 0.
 - Copied from upstream on purpose, because other tools read these values:
   the `tsv` genotype column and `sample.alts` are the sum of allele indices
   (`1/2` gives 3); the `compound-hets` summary counts each pair twice; a

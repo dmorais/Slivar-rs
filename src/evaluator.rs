@@ -117,7 +117,7 @@ fn genotype_alts(g: &[i32]) -> i8 {
 /// Name of a header dictionary id (INFO, FILTER and FORMAT keys share one
 /// dictionary). htslib can add ids while parsing, for tags the header does
 /// not declare, so names are looked up live and never cached.
-fn id_name(rec: &Record, id: i32) -> Option<&str> {
+fn id_name(rec: &Record, id: i32) -> Option<std::borrow::Cow<'_, str>> {
     // SAFETY: the record's header outlives the record borrow; the id
     // dictionary holds `n[BCF_DT_ID]` entries with NUL-terminated keys, and
     // the index is checked against that length.
@@ -130,7 +130,8 @@ fn id_name(rec: &Record, id: i32) -> Option<&str> {
         if pair.key.is_null() {
             return None;
         }
-        std::ffi::CStr::from_ptr(pair.key).to_str().ok()
+        // Names that are not UTF-8 are kept, with the odd bytes replaced.
+        Some(std::ffi::CStr::from_ptr(pair.key).to_string_lossy())
     }
 }
 
@@ -210,7 +211,7 @@ fn raw_info_field(rec: &Record, wanted: &str) -> Option<RawInfo> {
         let b = &*rec.inner;
         for i in 0..b.n_info() as usize {
             let f = &*b.d.info.add(i);
-            if f.vptr.is_null() || id_name(rec, f.key) != Some(wanted) {
+            if f.vptr.is_null() || id_name(rec, f.key).as_deref() != Some(wanted) {
                 continue;
             }
             let ty = f.type_ as u32;
@@ -272,7 +273,7 @@ pub fn filter_names(rec: &Record) -> String {
         if n == 0 {
             return "PASS".to_string();
         }
-        (0..n).map(|i| id_name(rec, *b.d.flt.add(i)).unwrap_or(".").to_string()).collect::<Vec<_>>().join(";")
+        (0..n).map(|i| id_name(rec, *b.d.flt.add(i)).map_or_else(|| ".".to_string(), |n| n.into_owned())).collect::<Vec<_>>().join(";")
     }
 }
 

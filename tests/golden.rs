@@ -387,6 +387,46 @@ fn ddc_gq_from_missing_pl_is_marked_missing() {
     assert!(page.contains("GQ:[30,-2147483648]"), "{page}");
 }
 
+fn exit_code(args: &[&str]) -> i32 {
+    Command::new(env!("CARGO_BIN_EXE_slivar-rs")).current_dir(repo()).args(args).output().unwrap().status.code().unwrap_or(-1)
+}
+
+/// Exit codes of calls without arguments and of usage errors, as upstream.
+#[test]
+fn exit_codes_without_arguments_follow_upstream() {
+    assert_eq!(exit_code(&[]), 1);
+    for sub in ["expr", "make-gnotate", "ddc"] {
+        assert_eq!(exit_code(&[sub]), 0, "{sub}");
+    }
+    for sub in ["compound-hets", "tsv", "duo-del"] {
+        assert_eq!(exit_code(&[sub]), 1, "{sub}");
+    }
+    assert_eq!(exit_code(&["tsv", "--no-such-option"]), 1);
+    assert_eq!(exit_code(&["no-such-command"]), 1);
+}
+
+/// A flag written with a value (`DB=1`) is not set, in tsv as in upstream.
+#[test]
+fn tsv_ignores_a_flag_written_with_a_value() {
+    let args = ["-s", "kids", "-i", "DB", "--ped", "tests/data/duo/trio.ped", "tests/data/duo/flag-with-value-tsv.vcf"].map(String::from);
+    let run = run_case("tsv_flag", &args);
+    assert_eq!(run.exit, 0, "{}", run.stderr);
+    let table = run.vcf.unwrap();
+    let cells: Vec<&str> = table.lines().skip(1).map(|l| l.split('\t').nth(5).unwrap()).collect();
+    assert_eq!(cells, ["DB", ""]);
+}
+
+/// A filter whose name is not UTF-8 still filters: duo-del must not take
+/// the record for a passing one.
+#[test]
+fn a_filter_name_that_is_not_utf8_is_still_a_filter() {
+    let args = ["-p", "tests/data/duo/latin1-filter.ped", "-s", "1", "-S", "1", "tests/data/duo/latin1-filter.vcf"].map(String::from);
+    let run = run_case("dd_latin1", &args);
+    assert_eq!(run.exit, 0, "{}", run.stderr);
+    let want = fs::read_to_string(repo().join("tests/data/duo/latin1-filter.expected")).unwrap();
+    assert_eq!(run.vcf.unwrap(), want);
+}
+
 /// The harness itself must notice a wrong answer: a deliberately altered
 /// expression has to produce a difference from the recorded upstream output.
 #[test]
