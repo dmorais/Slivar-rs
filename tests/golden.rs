@@ -427,6 +427,17 @@ fn a_filter_name_that_is_not_utf8_is_still_a_filter() {
     assert_eq!(run.vcf.unwrap(), want);
 }
 
+/// A sample id that is not UTF-8 is found in the VCF; its odd byte is
+/// replaced in the output (README, known differences).
+#[test]
+fn a_sample_id_that_is_not_utf8_is_matched() {
+    let args = ["-p", "tests/data/duo/latin1-sample.ped", "-s", "1", "-S", "1", "tests/data/duo/latin1-sample.vcf"].map(String::from);
+    let run = run_case("dd_latin1_sample", &args);
+    assert_eq!(run.exit, 0, "{}", run.stderr);
+    let want = fs::read_to_string(repo().join("tests/data/duo/latin1-sample.expected")).unwrap();
+    assert_eq!(run.vcf.unwrap(), want);
+}
+
 /// The harness itself must notice a wrong answer: a deliberately altered
 /// expression has to produce a difference from the recorded upstream output.
 #[test]

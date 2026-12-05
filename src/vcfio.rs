@@ -131,7 +131,25 @@ impl VcfReader {
     /// Decode only these samples from now on; an empty list drops them all.
     /// Must be called before the first record is read.
     pub fn set_samples(&mut self, ids: &[&str]) -> Result<()> {
-        let list = CString::new(ids.join(","))?;
+        // Names are passed to htslib in the header's own bytes: a name that
+        // is not UTF-8 was shown to the caller with its odd bytes replaced.
+        let mut raw: HashMap<String, Vec<u8>> = HashMap::new();
+        // SAFETY: `samples` holds `n[BCF_DT_SAMPLE]` valid C strings.
+        unsafe {
+            let h = &*self.hdr();
+            for i in 0..h.n[htslib::BCF_DT_SAMPLE as usize] as usize {
+                let name = CStr::from_ptr(*h.samples.add(i));
+                raw.insert(name.to_string_lossy().into_owned(), name.to_bytes().to_vec());
+            }
+        }
+        let mut joined: Vec<u8> = Vec::new();
+        for (i, id) in ids.iter().enumerate() {
+            if i > 0 {
+                joined.push(b',');
+            }
+            joined.extend_from_slice(raw.get(*id).map_or(id.as_bytes(), Vec::as_slice));
+        }
+        let list = CString::new(joined)?;
         let arg = if ids.is_empty() { ptr::null() } else { list.as_ptr() };
         // SAFETY: the header is valid and no record has been read yet.
         let ret = unsafe { htslib::bcf_hdr_set_samples(self.hdr(), arg, 0) };
