@@ -353,7 +353,7 @@ fn pass_through_keeps_every_record_of_a_bgzipped_vcf() {
 }
 
 /// Without a consequence field upstream's rows have three cells more than
-/// the header. slivar-rs keeps rows and header aligned (see README).
+/// the header. slivar-rs keeps rows and header aligned (see docs/differences-from-upstream.md).
 #[test]
 fn tsv_without_csq_field_lines_up_with_its_header() {
     let args = ["-s", "denovo", "-i", "DP", "--ped", "tests/data/ashk-trio.ped", "tests/data/comphet/with-bcsq.vcf"].map(String::from);
@@ -378,7 +378,7 @@ fn tsv_rows(vcf: &str, name: &str) -> Vec<Vec<String>> {
 }
 
 /// Depth, allele balance and GQ where upstream prints wrong numbers
-/// (README, known differences): one AD value per allele, `.` for missing.
+/// (docs/differences-from-upstream.md): one AD value per allele, `.` for missing.
 #[test]
 fn tsv_depths_are_correct_where_upstream_is_not() {
     let rows = tsv_rows("tests/data/comphet/depth-corner-cases.vcf", "tsv_depths");
@@ -501,7 +501,7 @@ fn a_filter_name_that_is_not_utf8_is_still_a_filter() {
 }
 
 /// A sample id that is not UTF-8 is found in the VCF; its odd byte is
-/// replaced in the output (README, known differences).
+/// replaced in the output (docs/differences-from-upstream.md).
 #[test]
 fn a_sample_id_that_is_not_utf8_is_matched() {
     let args = ["-p", "tests/data/duo/latin1-sample.ped", "-s", "1", "-S", "1", "tests/data/duo/latin1-sample.vcf"].map(String::from);

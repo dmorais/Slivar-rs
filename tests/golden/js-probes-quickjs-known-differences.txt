@@ -1,5 +1,5 @@
 # Probes (lines of js-probes.txt) whose result under QuickJS differs from
-# upstream on purpose. The reasons are in the README:
+# upstream on purpose. The reasons are in docs/differences-from-upstream.md:
 # - completion values follow ES2015 (an `if` or loop without a value resets
 #   the result), where upstream's engine follows ES5;
 # - `const` cannot be reassigned;

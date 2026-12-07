@@ -1,0 +1,88 @@
+# Release notes
+
+## 0.1.0 (not released yet)
+
+First version. slivar-rs is a Rust port of upstream slivar 0.3.4, with
+filter functions in Python as well as JavaScript.
+
+### What it does
+
+- All six upstream subcommands: `expr`, `make-gnotate`, `compound-hets`,
+  `tsv`, `duo-del` and `ddc`.
+  - `expr` evaluates `--info`, `--trio`, `--sample-expr`, `--group-expr` and
+    `--family-expr`, loads function files with `--js` or `--py`, annotates
+    from gnotate archives with `-g`, and supports `--region` and
+    `--exclude`. It writes the INFO annotations and the summary table
+    upstream writes.
+  - `ddc` writes upstream's own HTML page.
+- A new subcommand, `eval`, evaluates expressions without a VCF, to try a
+  functions file out.
+- JavaScript runs in a native engine, with QuickJS as a fallback for
+  JavaScript the native engine does not handle (`--js-engine
+  auto|native|quickjs`). See [javascript.md](javascript.md).
+- Python functions and expressions (`--py`, `--expr-lang py`), translated
+  into the native engine; no Python installation is needed. See
+  [python.md](python.md).
+- A static Linux binary (`scripts/build-static.sh`) for clusters, and a CI
+  workflow for GitHub. See [development.md](development.md).
+
+### Speed
+
+On 497,000 synthetic records, slivar-rs runs `expr` 2.9 to 5.5 times faster
+than upstream, `ddc` 23 times, `compound-hets` 1.4, `tsv` 2.2 and `duo-del`
+2.0. Details and the method are in [benchmarks.md](benchmarks.md). Timings
+on real cohorts are still to come.
+
+### How it was checked
+
+Against upstream slivar 0.3.4:
+
+- **Golden cases:** 159 of 159 match (VCF or table output, summary table,
+  exit code): 97 for `expr`, 21 for `compound-hets`, 11 for `tsv`, 17 for
+  `duo-del`, 13 for `ddc`. Pair ids and record order of `compound-hets` are
+  identical, including on a 2,340-variant trio file.
+- **JavaScript probes:** 525 expressions, each run as an `--info` filter and
+  as a `--sample-expr`. 489 behave identically in the native engine; the
+  other 36 are listed with their kind in
+  `tests/golden/js-probes-known-differences.txt`. Under QuickJS, 508 of the
+  516 that upstream accepts give upstream's result; the other eight are in
+  `tests/golden/js-probes-quickjs-known-differences.txt`.
+- **Random inputs:** `duo-del` on 551 random pedigree and VCF sets (about
+  4,200 calls), `ddc` on about 1,000.
+- **gnotate:** archives written by `make-gnotate` have the same entries, byte
+  for byte, as upstream's for six source data sets, apart from the two text
+  entries that hold a version and a date. Upstream reads them and produces
+  identical annotations.
+- **Python:** 450 expressions give CPython 3.13's result apart from 70 that
+  are refused or differ on purpose; 52 `expr` runs in Python select exactly
+  the variants upstream selects with the equivalent JavaScript.
+
+Each milestone was then reviewed by an independent agent that had not
+written the code, and so were the fixes: twelve reviews in all, together
+comparing more than a million expressions and runs with upstream and with
+CPython. Every review found real bugs, all fixed or listed in
+[differences-from-upstream.md](differences-from-upstream.md). The test suite
+has 141 tests and passes on the static binary as well.
+
+### Not done yet
+
+- Testing on real cohorts. All checks so far used the test data shipped with
+  upstream, data written by the reviewers, and synthetic files.
+- A back end that compiles user functions to Rust. Profiling showed it could
+  bring the function-heavy benchmark from 7 s to about 4 s, but users would
+  need a Rust toolchain; it is deferred until real data shows it matters.
+- A native `CSQs` built-in; `js/csq.js` runs through QuickJS meanwhile.
+- The CI workflow has never run: it needs the repository on GitHub.
+
+### Known limits
+
+- The bundled htslib is 1.19.1; upstream's binary uses 1.22.1. See
+  [differences-from-upstream.md](differences-from-upstream.md#htslib-version).
+- Remote files (`http://`, `s3://`) are not supported.
+- gnotate archives of gnomAD size have not been tested for memory and load
+  time.
+- Python: integers lose precision beyond 2**53, dictionaries with thousands
+  of keys are slow, and nothing stops a loop that never ends. See
+  [python.md](python.md#differences-from-cpython).
+- QuickJS: memory is capped at 1 GiB by default
+  (`SLIVAR_QUICKJS_MEMORY_MB`). See [javascript.md](javascript.md#quickjs).

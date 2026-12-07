@@ -1,7 +1,7 @@
 """Python version of js/slivar-functions.js, for use with `--py`.
 
 The functions take the same arguments and give the same answers as the
-JavaScript ones. slivar-rs runs them natively; see the README for the part of
+JavaScript ones. slivar-rs runs them natively; see docs/python.md for the part of
 Python that is accepted.
 """
 
