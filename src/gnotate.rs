@@ -283,10 +283,10 @@ impl Gnotater {
             return Ok(());
         }
         let raw = self.read_bytes(&format!("sli.var/{chrom}/gnotate-variant.bin"))?;
-        self.keys = raw.chunks_exact(8).map(|c| u64::from_le_bytes(c.try_into().expect("8 bytes"))).collect();
+        self.keys = raw.as_chunks::<8>().0.iter().map(|c| u64::from_le_bytes(*c)).collect();
         for name in self.names.clone() {
             let raw = self.read_bytes(&format!("sli.var/{chrom}/gnotate-{name}.bin"))?;
-            let column: Vec<f32> = raw.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().expect("4 bytes"))).collect();
+            let column: Vec<f32> = raw.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect();
             if column.len() != self.keys.len() {
                 bail!("{}: field {name} has {} values for {} variants on chromosome {chrom}", self.path, column.len(), self.keys.len());
             }

@@ -12,12 +12,11 @@ fn murmur3_32(bytes: &[u8]) -> u32 {
     const C1: u32 = 0xcc9e_2d51;
     const C2: u32 = 0x1b87_3593;
     let mut h: u32 = 0;
-    let mut chunks = bytes.chunks_exact(4);
-    for chunk in &mut chunks {
-        let k = u32::from_le_bytes(chunk.try_into().expect("4 bytes")).wrapping_mul(C1).rotate_left(15).wrapping_mul(C2);
+    let (chunks, tail) = bytes.as_chunks::<4>();
+    for chunk in chunks {
+        let k = u32::from_le_bytes(*chunk).wrapping_mul(C1).rotate_left(15).wrapping_mul(C2);
         h = (h ^ k).rotate_left(13).wrapping_mul(5).wrapping_add(0xe654_6b64);
     }
-    let tail = chunks.remainder();
     if !tail.is_empty() {
         let mut k: u32 = 0;
         for &b in tail.iter().rev() {

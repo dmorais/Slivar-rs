@@ -33,9 +33,13 @@ cluster images. Besides the above, it needs the static C library
   stays private until published by hand. Any other tag starting with `v`
   fails right after checkout.
 
+CI uses a fixed Rust version, `RUST_VERSION` at the top of the workflow, so
+that a new Rust release cannot break it by adding lints. To move to a newer
+version, run `cargo clippy --all-targets -- -D warnings` with it, fix what it
+reports, then raise `RUST_VERSION`.
+
 The macOS job runs for tags and manual starts only, because macOS minutes are
-billed at ten times the Linux rate on a private repository. The workflow has
-not run yet: it cannot be tested before the repository is on GitHub.
+billed at ten times the Linux rate on a private repository.
 
 ## Golden tests
 

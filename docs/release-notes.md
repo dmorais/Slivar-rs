@@ -72,7 +72,6 @@ has 141 tests and passes on the static binary as well.
   bring the function-heavy benchmark from 7 s to about 4 s, but users would
   need a Rust toolchain; it is deferred until real data shows it matters.
 - A native `CSQs` built-in; `js/csq.js` runs through QuickJS meanwhile.
-- The CI workflow has never run: it needs the repository on GitHub.
 
 ### Known limits
 
