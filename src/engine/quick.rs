@@ -35,8 +35,9 @@ const MAX_CACHED_ARRAYS: usize = 4096;
 /// (rquickjs's `MAX_SANE`, 1 << 24): it turns anything larger into "no
 /// limit", and deep recursion then overflows the real stack and aborts the
 /// process. How many JavaScript calls fit in it depends on the platform and
-/// the build: 8 MiB held about 6,500 on x86-64 Linux debug builds but fewer
-/// than 5,000 on arm64 macOS, whose unoptimised frames are larger.
+/// the build: 16 MiB holds about 11,000 in an x86-64 Linux debug build and
+/// about 1,700 in an arm64 macOS one, whose unoptimised frames are about
+/// 9 KiB per call.
 const MEMORY_LIMIT_MB: usize = 1024;
 pub const OOM_PREFIX: &str = "QuickJS ran out of memory";
 const STACK_LIMIT: usize = 16 << 20;
