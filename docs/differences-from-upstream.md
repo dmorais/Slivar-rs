@@ -29,31 +29,50 @@ Python has no upstream counterpart; how it differs from CPython is in
   | call | `alts` | `hom_ref` | `het` | `hom_alt` | `unknown` | `hemi` | `ploidy` |
   |---|---|---|---|---|---|---|---|
   | `0` | 0 | true | | | | true | 1 |
-  | `1` | 1 | | | true | | true | 1 |
+  | `1` (or `2`, ...) | 2 | | | true | | true | 1 |
   | `.` | -1 | | | | true | | 1 |
   | `0/1` | 1 | | true | | | | 2 |
   | `1/1` | 2 | | | true | | | 2 |
 
-  Two attributes are new: `sample.hemi` (the sample has one called allele
-  here) and `sample.ploidy` (the number of alleles in its call). `sample.GT`
-  has as many entries as the call has alleles, without the padding upstream
-  shows as -2147483647. The shipped X-linked functions
-  (`x_recessive`, `segregating_recessive` on X, ...) give the same answer on
-  a sex-aware VCF and on the sex-blind VCF of the same site: a hemizygous
-  alternate passes `hq1` through the `hom_alt` branch (AB above 0.98), not
-  the `het` band. `variant.aaf` is alternate alleles over called alleles
-  (3 of 6 for `0`, `0/1`, `1`, `0/1`), `num_hom_alt` includes hemizygous
-  alternates, and `call_rate` counts a haploid `.` as missing.
-  `hwe_score` keeps upstream's formula on the hom-ref, het and hom-alt counts,
-  which does not model hemizygous samples. Calls with more than two alleles
-  (`0/1/1`) are read as upstream reads them: `alts` is the sum, so `0/1/1`
-  is `hom_alt`.
+  `alts` is upstream's genotype class (0 hom-ref, 1 het, 2 hom-alt, -1
+  unknown), so a hemizygous alternate is 2: the value it has after
+  `+fixploidy -f 2`, and the value expressions such as `dad.alts != 2`
+  (`comphet_side`) and `kid.alts == 2` (`uniparent_disomy`) rely on. Two
+  attributes are new: `sample.hemi` (the call has one allele and it is
+  called) and `sample.ploidy` (the number of alleles in the call, `./.`
+  counting 2). Both come from the GT alone: a female with a haploid X call
+  is `hemi`, a male with a diploid X call is not, and MT calls are `hemi`.
+  They hide a FORMAT field named `hemi` or `ploidy`. `sample.GT` has as
+  many entries as the call has alleles, without the padding upstream shows
+  as -2147483647.
 
-  `tsv` and `compound-hets` read a hemizygous alternate as genotype 2 (what
-  upstream sees after `+fixploidy -f 2`), so a hemizygous kid is never a
-  compound heterozygote. `duo-del` and `ddc` work on autosomes and keep
-  upstream's reading of a padded haploid call as unknown, because such a
-  call there is a caller artefact rather than a hemizygous genotype.
+  Every shipped function (`x_recessive`, `comphet_side`,
+  `uniparent_disomy`, `segregating_recessive`, ...) gives the same answer
+  on a sex-aware VCF and on the sex-blind VCF of the same site
+  (tests/ploidy.rs checks them): a hemizygous alternate passes `hq1`
+  through the `hom_alt` branch (AB above 0.98), not the `het` band.
+
+  `variant.aaf` is alternate alleles over alleles, summed over the samples
+  of class 0, 1 or 2 with at most one alternate per allele: 3 of 6 for `0`,
+  `0/1`, `1`, `0/1`, and never above 1. With diploid calls only it is
+  upstream's value. `num_hom_alt` includes hemizygous alternates and
+  `call_rate` counts a haploid `.` as missing. `hwe_score` keeps upstream's
+  formula on the hom-ref, het and hom-alt counts, fed with this `aaf`; it
+  does not model hemizygous samples. Calls with more than two alleles are
+  read as upstream reads them: `alts` is the sum of allele indices, so
+  `0/1/1` is `hom_alt` (and counts 2 of 3 alleles in `aaf`) and `1/1/1` is
+  `unknown`.
+
+  `tsv` and `compound-hets` use the same classes, so the genotype column
+  prints 2 for a hemizygous alternate and a hemizygous kid is never a
+  compound heterozygote; as in upstream, a kid het at a site where a parent
+  is hom-alt (a daughter of a hemizygous father) is not paired either.
+  `duo-del` and `ddc` keep upstream's reading, padding included, so their
+  results are those of upstream and of slivar-rs 0.1.0: a haploid call
+  next to diploid ones is unknown there, and one that is haploid in every
+  sample is het. `duo-del` skips X and MT but not Y; `ddc` processes MT, and
+  X and Y when asked with `--chrom`. The first such record of a run prints
+  a warning.
 - **Stale values.** When a record has no AD field (or a mis-sized one),
   upstream still serves `sample.AB` from the previous record; when a record
   has no GT, it serves the previous record's `het`, `hom_ref`, `alts` and

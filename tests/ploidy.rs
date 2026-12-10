@@ -82,6 +82,8 @@ fn genotype_attributes_of_haploid_calls() {
         "--sample-expr",
         "one_alt:sample.alts == 1",
         "--sample-expr",
+        "two_alt:sample.alts == 2",
+        "--sample-expr",
         "gt_one:sample.GT.length == 1",
         "--sample-expr",
         "gt_two:sample.GT.length == 2",
@@ -104,7 +106,8 @@ fn genotype_attributes_of_haploid_calls() {
     assert_eq!(samples(xr, "homref"), "dad");
     assert_eq!(samples(xr, "het"), "mom,daughter");
     assert_eq!(samples(xr, "unknown"), "");
-    assert_eq!(samples(xr, "one_alt"), "mom,son,daughter", "alts counts alleles: the hemizygous alternate is 1");
+    assert_eq!(samples(xr, "one_alt"), "mom,daughter");
+    assert_eq!(samples(xr, "two_alt"), "son", "alts is the genotype class: a hemizygous alternate is 2, as after +fixploidy -f 2");
     assert_eq!(samples(xr, "gt_one"), "dad,son", "GT drops htslib's padding");
     assert_eq!(samples(xr, "gt_two"), "mom,daughter");
 
@@ -122,6 +125,10 @@ fn genotype_attributes_of_haploid_calls() {
     assert_eq!(samples(y, "homref"), "dad");
     assert_eq!(samples(y, "homalt"), "son");
     assert_eq!(samples(y, "het"), "", "a haploid alternate is never het");
+    assert_eq!(samples(y, "two_alt"), "son");
+    // 5500: haploid calls to the second ALT (`2`) are hom-alt too.
+    assert_eq!(samples(&got[&5500], "two_alt"), "dad,son");
+    assert_eq!(samples(&got[&5500], "hemi"), "dad,son");
     assert_eq!(samples(y, "unknown"), "mom,daughter");
 }
 
@@ -142,7 +149,18 @@ fn variant_attributes_count_alleles_by_ploidy() {
         "unknown_two:variant.num_unknown == 2",
         "--family-expr",
         "call_rate_3_of_4:variant.call_rate == 0.75",
+        "--family-expr",
+        "aaf_third:variant.aaf > 0.333 && variant.aaf < 0.334",
+        "--family-expr",
+        "aaf_bounded:variant.aaf <= 1",
     ]);
+    for (pos, info) in &got {
+        assert!(info.contains_key("aaf_bounded"), "aaf above 1 at {pos}");
+    }
+    // 5500: dad `2`, son `2` (one allele each), females 0/0: 2 of 6 alleles.
+    assert!(got[&5500].contains_key("aaf_third"));
+    // 5100: dad `1` only: 1 of 6.
+    assert!(!got[&5100].contains_key("aaf_half"));
     // dad 0 (1 allele), mom 0/1, son 1, daughter 0/1: 3 alternates over 6 alleles.
     assert!(got[&5000].contains_key("aaf_half"));
     // Sex-blind calls of the same site (0/0, 0/1, 1/1, 0/1): 4 over 8.
@@ -170,10 +188,20 @@ fn shipped_functions_handle_hemizygous_calls() {
         "xdn:x_denovo(kid, mom, dad)",
         "--trio",
         "dn:denovo(kid, mom, dad)",
+        "--trio",
+        "rec:recessive(kid, mom, dad)",
+        "--trio",
+        "chs:comphet_side(kid, mom, dad)",
+        "--trio",
+        "upd:uniparent_disomy(kid, mom, dad)",
+        "--trio",
+        "fad:fake_auto_dom(kid, mom, dad)",
         "--family-expr",
         "seg_rec:fam.every(segregating_recessive)",
         "--family-expr",
         "seg_dom:fam.every(segregating_dominant)",
+        "--family-expr",
+        "seg_dn:fam.every(segregating_denovo)",
     ];
     let py = [
         "--trio",
@@ -182,10 +210,20 @@ fn shipped_functions_handle_hemizygous_calls() {
         "xdn:x_denovo(kid, mom, dad)",
         "--trio",
         "dn:denovo(kid, mom, dad)",
+        "--trio",
+        "rec:recessive(kid, mom, dad)",
+        "--trio",
+        "chs:comphet_side(kid, mom, dad)",
+        "--trio",
+        "upd:uniparent_disomy(kid, mom, dad)",
+        "--trio",
+        "fad:fake_auto_dom(kid, mom, dad)",
         "--family-expr",
         "seg_rec:all(segregating_recessive(s) for s in fam)",
         "--family-expr",
         "seg_dom:all(segregating_dominant(s) for s in fam)",
+        "--family-expr",
+        "seg_dn:all(segregating_denovo(s) for s in fam)",
     ];
     let runs: [(&str, Vec<&str>); 3] = [
         ("native", [&["--js", "js/slivar-functions.js", "--js-engine", "native"][..], &js[..]].concat()),
@@ -195,18 +233,29 @@ fn shipped_functions_handle_hemizygous_calls() {
     for (engine, args) in runs {
         let got = expr(&args);
         let flags = |pos: u32| -> Vec<(&str, &str)> {
-            let mut v: Vec<(&str, &str)> = got[&pos].iter().filter(|(k, _)| k.as_str() != "NOTE").map(|(k, v)| (k.as_str(), v.as_str())).collect();
+            let skip = ["NOTE", "BCSQ", "impactful", "genic", "highest_impact_order"];
+            let mut v: Vec<(&str, &str)> = got[&pos].iter().filter(|(k, _)| !skip.contains(&k.as_str())).map(|(k, v)| (k.as_str(), v.as_str())).collect();
             v.sort();
             v
         };
         // The affected son is hemizygous for the alternate, mom is a carrier.
-        assert_eq!(flags(5000), vec![("seg_rec", "son"), ("xr", "son")], "{engine}: sex-aware calls");
-        assert_eq!(flags(5400), vec![("seg_rec", "son"), ("xr", "son")], "{engine}: sex-blind calls of the same site");
-        // Unaffected hemizygous dad, carrier daughter: no segregation.
-        assert_eq!(flags(5100), vec![], "{engine}");
+        // comphet_side and fake_auto_dom flag the daughter: het from mom, dad hom-ref.
+        let xr = vec![("chs", "daughter"), ("fad", "daughter"), ("seg_rec", "son"), ("xr", "son")];
+        assert_eq!(flags(5000), xr, "{engine}: sex-aware calls");
+        assert_eq!(flags(5400), xr, "{engine}: sex-blind calls of the same site");
+        // Unaffected hemizygous dad, carrier daughter, hom-ref son: the son
+        // looks like a uniparental disomy (dad hom-alt, mom hom-ref, kid
+        // hom-ref), and the daughter is not a compound-het side because dad
+        // is hom-alt. Both as on the sex-blind twin.
+        let hemi_dad = vec![("upd", "son")];
+        assert_eq!(flags(5100), hemi_dad, "{engine}: hemizygous dad");
+        assert_eq!(flags(5600), hemi_dad, "{engine}: sex-blind twin of 5100");
+        let hemi_dad_homref_kids = vec![("upd", "son,daughter")];
+        assert_eq!(flags(5700), hemi_dad_homref_kids, "{engine}");
+        assert_eq!(flags(5800), hemi_dad_homref_kids, "{engine}: sex-blind twin of 5700");
         assert_eq!(flags(5300), vec![], "{engine}: everyone carries the alternate");
         assert_eq!(flags(9000), vec![], "{engine}: chrY, both males alternate");
-        assert_eq!(flags(1000), vec![], "{engine}: autosomal control");
+        assert_eq!(flags(1000), vec![("chs", "son"), ("fad", "son")], "{engine}: autosomal control");
     }
 }
 
@@ -299,4 +348,22 @@ fn review_fixture_with_padding_in_every_position() {
     assert_eq!(samples(&got[&600], "homalt"), "kid,sib");
     assert_eq!(samples(&got[&600], "hemi"), "");
     assert!(got[&600].contains_key("cr1"));
+}
+
+/// A hemizygous kid is never a compound heterozygote: the son's two X
+/// variants in GX sit on his single X. His autosomal pair in GA is found.
+#[test]
+fn compound_hets_skip_hemizygous_kids() {
+    let tmp = std::env::temp_dir().join(format!("slivar-rs-ploidy-ch-{}", std::process::id()));
+    fs::create_dir_all(&tmp).unwrap();
+    let out = tmp.join("ch.vcf");
+    let out_str = out.to_str().unwrap().to_string();
+    let (code, _, stderr, _) = run("compound-hets", &["-v", "tests/data/ploidy.vcf", "-p", "tests/data/ploidy.ped", "-o", &out_str], false);
+    assert_eq!(code, 0, "{stderr}");
+    let vcf = fs::read_to_string(&out).unwrap();
+    let got = infos(&vcf);
+    let pairs: Vec<(u32, String)> = got.iter().filter_map(|(pos, info)| info.get("slivar_comphet").map(|v| (*pos, v.clone()))).collect();
+    assert_eq!(pairs.len(), 2, "{vcf}");
+    assert!(pairs.iter().all(|(pos, v)| [1000, 1100].contains(pos) && v.starts_with("son/GA/")), "{pairs:?}");
+    let _ = fs::remove_dir_all(&tmp);
 }

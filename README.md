@@ -253,7 +253,7 @@ to try a functions file before a long run:
 |---|---|
 | `variant` | `CHROM`, `POS` (1-based), `start` (0-based), `stop`, `REF`, `ALT` (array), `ID`, `QUAL`, `FILTER`, `is_multiallelic`, and over all samples `aaf`, `call_rate`, `hwe_score`, `num_hom_ref`, `num_het`, `num_hom_alt`, `num_unknown` |
 | `INFO` | the INFO fields of the record, by name (`INFO.DP`, `INFO.AF[0]`); a Flag is `true`; also `INFO.impactful`, `INFO.genic` and `INFO.highest_impact_order`, computed from CSQ, BCSQ or ANN |
-| `sample`, `kid`, `mom`, `dad`, members of `fam` | `id`, `sex`, `affected`, `phenotype`, `mom`, `dad`, `kids`; from the genotype `hom_ref`, `het`, `hom_alt`, `unknown`, `alts` (0, 1 or 2 at a biallelic site, -1 when missing), `hemi` and `ploidy` (a haploid `1` is `hom_alt` and `hemi`, not `het`), `GT`, `AB` (allele balance); and every FORMAT field by name (`GQ`, `DP`, `AD`, ...) |
+| `sample`, `kid`, `mom`, `dad`, members of `fam` | `id`, `sex`, `affected`, `phenotype`, `mom`, `dad`, `kids`; from the genotype `hom_ref`, `het`, `hom_alt`, `unknown`, `alts` (0, 1 or 2 at a biallelic site, -1 when missing), `hemi` and `ploidy` (a haploid `1` is `hom_alt` with `alts` 2, and `hemi`), `GT`, `AB` (allele balance); and every FORMAT field by name (`GQ`, `DP`, `AD`, ...) |
 | `ImpactOrder` | the rank of each consequence term, to compare with `INFO.highest_impact_order` |
 | `VCF` | the names of the consequence sub-fields, as `VCF.CSQ`, `VCF.BCSQ` or `VCF.ANN` |
 

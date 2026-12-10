@@ -4,16 +4,22 @@
 ##contig=<ID=chrX,length=156040895>
 ##contig=<ID=chrY,length=57227415>
 ##INFO=<ID=NOTE,Number=1,Type=String,Description="What the record exercises">
+##INFO=<ID=BCSQ,Number=.,Type=String,Description="Local consequence annotation from BCFtools/csq. Format: '[*]consequence|gene|transcript|biotype'">
 ##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">
 ##FORMAT=<ID=AD,Number=R,Type=Integer,Description="Allelic depths">
 ##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Read depth">
 ##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Genotype quality">
 #CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	dad	mom	son	daughter
-chr1	1000	.	A	G	50	PASS	NOTE=autosomal_control	GT:AD:DP:GQ	0/0:30,0:30:99	0/1:15,15:30:99	0/1:14,16:30:99	0/0:30,0:30:99
-chrX	5000	.	A	G	50	PASS	NOTE=mixed_ploidy_xr_son	GT:AD:DP:GQ	0:30,0:30:99	0/1:15,15:30:99	1:0,30:30:99	0/1:14,16:30:99
-chrX	5100	.	A	G	50	PASS	NOTE=mixed_ploidy_hemi_dad	GT:AD:DP:GQ	1:0,30:30:99	0/0:30,0:30:99	0:30,0:30:99	0/1:15,15:30:99
-chrX	5200	.	A	G	50	PASS	NOTE=mixed_ploidy_missing_son	GT:AD:DP:GQ	0:30,0:30:99	0/1:15,15:30:99	.:0,0:0:0	0/0:30,0:30:99
-chrX	5300	.	A	G	50	PASS	NOTE=mixed_ploidy_homalt_females	GT:AD:DP:GQ	1:0,30:30:99	1/1:0,30:30:99	1:0,30:30:99	1/1:0,30:30:99
-chrX	5400	.	A	G	50	PASS	NOTE=diploid_males_as_called_by_a_sex_blind_caller	GT:AD:DP:GQ	0/0:30,0:30:99	0/1:15,15:30:99	1/1:0,30:30:99	0/1:14,16:30:99
-chrY	9000	.	C	T	50	PASS	NOTE=all_haploid_females_missing	GT:AD:DP:GQ	1:0,30:30:99	.:0,0:0:0	1:0,30:30:99	.:0,0:0:0
-chrY	9100	.	C	T	50	PASS	NOTE=all_haploid_ref_and_alt	GT:AD:DP:GQ	0:30,0:30:99	.:0,0:0:0	1:0,30:30:99	.:0,0:0:0
+chr1	1000	.	A	G	50	PASS	NOTE=autosomal_control;BCSQ=missense|GA	GT:AD:DP:GQ	0/0:30,0:30:99	0/1:15,15:30:99	0/1:14,16:30:99	0/0:30,0:30:99
+chr1	1100	.	C	T	50	PASS	NOTE=autosomal_comphet_other_side;BCSQ=missense|GA	GT:AD:DP:GQ	0/1:15,15:30:99	0/0:30,0:30:99	0/1:16,14:30:99	0/0:30,0:30:99
+chrX	5000	.	A	G	50	PASS	NOTE=mixed_ploidy_xr_son;BCSQ=missense|GX	GT:AD:DP:GQ	0:30,0:30:99	0/1:15,15:30:99	1:0,30:30:99	0/1:14,16:30:99
+chrX	5100	.	A	G	50	PASS	NOTE=mixed_ploidy_hemi_dad;BCSQ=missense|GX	GT:AD:DP:GQ	1:0,30:30:99	0/0:30,0:30:99	0:30,0:30:99	0/1:15,15:30:99
+chrX	5200	.	A	G	50	PASS	NOTE=mixed_ploidy_missing_son;BCSQ=missense|GX	GT:AD:DP:GQ	0:30,0:30:99	0/1:15,15:30:99	.:0,0:0:0	0/0:30,0:30:99
+chrX	5300	.	A	G	50	PASS	NOTE=mixed_ploidy_homalt_females;BCSQ=missense|GX	GT:AD:DP:GQ	1:0,30:30:99	1/1:0,30:30:99	1:0,30:30:99	1/1:0,30:30:99
+chrX	5400	.	A	G	50	PASS	NOTE=diploid_males_as_called_by_a_sex_blind_caller;BCSQ=missense|GX	GT:AD:DP:GQ	0/0:30,0:30:99	0/1:15,15:30:99	1/1:0,30:30:99	0/1:14,16:30:99
+chrX	5500	.	A	G,T	50	PASS	NOTE=haploid_call_to_second_alt;BCSQ=missense|GX	GT:AD:DP:GQ	2:0,0,30:30:99	0/0:30,0,0:30:99	2:0,0,30:30:99	0/0:30,0,0:30:99
+chrX	5600	.	A	G	50	PASS	NOTE=sex_blind_twin_of_5100;BCSQ=missense|GX	GT:AD:DP:GQ	1/1:0,30:30:99	0/0:30,0:30:99	0/0:30,0:30:99	0/1:15,15:30:99
+chrX	5700	.	A	G	50	PASS	NOTE=hemi_dad_homref_kids;BCSQ=missense|GX	GT:AD:DP:GQ	1:0,30:30:99	0/0:30,0:30:99	0:30,0:30:99	0/0:30,0:30:99
+chrX	5800	.	A	G	50	PASS	NOTE=sex_blind_twin_of_5700;BCSQ=missense|GX	GT:AD:DP:GQ	1/1:0,30:30:99	0/0:30,0:30:99	0/0:30,0:30:99	0/0:30,0:30:99
+chrY	9000	.	C	T	50	PASS	NOTE=all_haploid_females_missing;BCSQ=missense|GY	GT:AD:DP:GQ	1:0,30:30:99	.:0,0:0:0	1:0,30:30:99	.:0,0:0:0
+chrY	9100	.	C	T	50	PASS	NOTE=all_haploid_ref_and_alt;BCSQ=missense|GY	GT:AD:DP:GQ	0:30,0:30:99	.:0,0:0:0	1:0,30:30:99	.:0,0:0:0
