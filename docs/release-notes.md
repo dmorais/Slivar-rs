@@ -1,6 +1,10 @@
 # Release notes
 
-## 0.1.0 (not released yet)
+## Unreleased
+
+Nothing yet.
+
+## 0.1.0 (2026-12-10)
 
 First version. slivar-rs is a Rust port of upstream slivar 0.3.4, with
 filter functions in Python as well as JavaScript.
@@ -64,10 +68,12 @@ CPython. Every review found real bugs, all fixed or listed in
 [differences-from-upstream.md](differences-from-upstream.md). The test suite
 has 141 tests and passes on the static binary as well.
 
+Before release, the functionality was also checked on real family data.
+
 ### Not done yet
 
-- Testing on real cohorts. All checks so far used the test data shipped with
-  upstream, data written by the reviewers, and synthetic files.
+- Benchmarks on real cohorts. The functionality was checked on real family
+  data before release; timings so far come from synthetic files.
 - A back end that compiles user functions to Rust. Profiling showed it could
   bring the function-heavy benchmark from 7 s to about 4 s, but users would
   need a Rust toolchain; it is deferred until real data shows it matters.
