@@ -79,7 +79,7 @@ struct PerVariant {
     /// Alternate alleles and alleles summed over the samples whose genotype
     /// class is 0, 1 or 2; `aaf` is their ratio.
     alt_alleles: usize,
-    called_alleles: usize,
+    all_alleles: usize,
     fmt: Vec<FmtField>,
     /// AB computed from AD (upstream prefers it over an AB field that follows AD).
     computed_ab: Option<Vec<f32>>,
@@ -110,7 +110,7 @@ fn allele_value(raw: i32) -> i32 {
 /// The alleles a sample actually has at a site: its slice of the GT field
 /// without the padding. Only the padding is dropped, not missing alleles
 /// (`.`), so `./.` keeps two alleles and `.` keeps one.
-fn called_alleles(g: &[i32]) -> &[i32] {
+fn call_alleles(g: &[i32]) -> &[i32] {
     let n = g.iter().position(|&a| a == GT_PAD).unwrap_or(g.len());
     &g[..n]
 }
@@ -123,7 +123,7 @@ fn called_alleles(g: &[i32]) -> &[i32] {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SampleGt {
     pub alts: i8,
-    /// Number of called alleles: 1 for a haploid call, 2 for a diploid one.
+    /// Number of alleles in the call, `.` counting: 1 for a haploid call, 2 for a diploid one.
     pub ploidy: u8,
 }
 
@@ -146,8 +146,9 @@ impl SampleGt {
     pub fn unknown(self) -> bool {
         !(0..=2).contains(&self.alts)
     }
-    /// Alternate alleles this call contributes to `variant.aaf`: at most one
-    /// per called allele, so a hemizygous alternate contributes 1.
+    /// Alternate alleles this call contributes to `variant.aaf`: upstream's
+    /// index sum, capped at the number of alleles, so a hemizygous alternate
+    /// contributes 1.
     pub fn alt_alleles(self) -> usize {
         if self.alts < 0 {
             return 0;
@@ -158,7 +159,7 @@ impl SampleGt {
 
 /// Decode a sample's slice of the GT field.
 fn sample_gt(g: &[i32]) -> SampleGt {
-    let called = called_alleles(g);
+    let called = call_alleles(g);
     let mut alts = genotype_alts(called);
     if called.len() == 1 && alts >= 1 {
         // A haploid alternate, whichever ALT it is: hom-alt class.
@@ -168,7 +169,7 @@ fn sample_gt(g: &[i32]) -> SampleGt {
 }
 
 /// Number of alternate alleles in a genotype, following hts-nim's `alts`
-/// for the alleles a sample has (see `called_alleles`).
+/// for the alleles a sample has (see `call_alleles`).
 fn genotype_alts(g: &[i32]) -> i8 {
     if g.len() == 2 {
         let (g0, g1) = (g[0], g[1]);
@@ -362,10 +363,12 @@ pub fn record_gt_class_upstream(rec: &Record, buffer: &mut FormatBuffer) -> Vec<
         Some(raw) if raw.len() >= n_samples => {
             let width = raw.len() / n_samples;
             let decoded: Vec<i32> = raw.iter().map(|&a| allele_value(a)).collect();
-            if width > 1 && decoded.contains(&GT_PAD) && !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            // A called haploid allele padded to two: upstream reads it as unknown.
+            if width == 2 && !WARNED.load(std::sync::atomic::Ordering::Relaxed) && decoded.chunks(2).any(|g| g[0] >= 0 && g[1] == GT_PAD) {
+                WARNED.store(true, std::sync::atomic::Ordering::Relaxed);
                 let chrom = rec.rid().and_then(|r| rec.header().rid2name(r).ok()).map(|c| String::from_utf8_lossy(c).into_owned()).unwrap_or_default();
                 eprintln!(
-                    "[slivar] warning: haploid calls next to diploid ones (first at {chrom}:{}) are read as unknown by this subcommand, as upstream does; expr reads them as hemizygous",
+                    "[slivar] warning: haploid calls next to diploid ones (first at {chrom}:{}) are read as unknown by duo-del and ddc, as upstream does; expr, tsv and compound-hets read them as hemizygous",
                     rec.pos() + 1
                 );
             }
@@ -468,7 +471,7 @@ impl VariantHost<'_> {
             "GT" if self.pv.width > 0 => {
                 let p = self.pv.width;
                 match self.pv.gt.get(i * p..(i + 1) * p) {
-                    Some(g) => Value::array(called_alleles(g).iter().map(|&a| Value::Num(f64::from(a))).collect()),
+                    Some(g) => Value::array(call_alleles(g).iter().map(|&a| Value::Num(f64::from(a))).collect()),
                     None => return Ok(None),
                 }
             }
@@ -539,7 +542,7 @@ impl VariantHost<'_> {
         let c = self.pv.counts;
         // Alternate alleles over called alleles. With diploid calls only this
         // is upstream's (2 * hom_alt + het) / (2 * called samples).
-        let aaf = if self.pv.called_alleles > 0 { self.pv.alt_alleles as f64 / self.pv.called_alleles as f64 } else { 0.0 };
+        let aaf = if self.pv.all_alleles > 0 { self.pv.alt_alleles as f64 / self.pv.all_alleles as f64 } else { 0.0 };
         Ok(Some(match name {
             "FILTER" => Value::str(&filter_names(rec)),
             "CHROM" => {
@@ -849,7 +852,7 @@ impl Evaluator {
         pv.width = 0;
         pv.counts = [0; 4];
         pv.alt_alleles = 0;
-        pv.called_alleles = 0;
+        pv.all_alleles = 0;
         pv.fmt = raw_fmt_fields(rec);
 
         if n_samples > 0 && pv.fmt.iter().any(|f| f.name == "GT") {
@@ -865,7 +868,7 @@ impl Evaluator {
                         pv.counts[bucket] += 1;
                         if bucket != 3 {
                             pv.alt_alleles += g.alt_alleles();
-                            pv.called_alleles += usize::from(g.ploidy);
+                            pv.all_alleles += usize::from(g.ploidy);
                         }
                     }
                 }

@@ -153,14 +153,17 @@ fn variant_attributes_count_alleles_by_ploidy() {
         "aaf_third:variant.aaf > 0.333 && variant.aaf < 0.334",
         "--family-expr",
         "aaf_bounded:variant.aaf <= 1",
+        "--family-expr",
+        "aaf_sixth:variant.aaf > 0.166 && variant.aaf < 0.167",
     ]);
     for (pos, info) in &got {
         assert!(info.contains_key("aaf_bounded"), "aaf above 1 at {pos}");
     }
     // 5500: dad `2`, son `2` (one allele each), females 0/0: 2 of 6 alleles.
     assert!(got[&5500].contains_key("aaf_third"));
-    // 5100: dad `1` only: 1 of 6.
-    assert!(!got[&5100].contains_key("aaf_half"));
+    // 5100: dad `1`, daughter `0/1`: 2 of 6. 5700: dad `1` alone: 1 of 6.
+    assert!(got[&5100].contains_key("aaf_third"));
+    assert!(got[&5700].contains_key("aaf_sixth"));
     // dad 0 (1 allele), mom 0/1, son 1, daughter 0/1: 3 alternates over 6 alleles.
     assert!(got[&5000].contains_key("aaf_half"));
     // Sex-blind calls of the same site (0/0, 0/1, 1/1, 0/1): 4 over 8.
@@ -253,6 +256,11 @@ fn shipped_functions_handle_hemizygous_calls() {
         let hemi_dad_homref_kids = vec![("upd", "son,daughter")];
         assert_eq!(flags(5700), hemi_dad_homref_kids, "{engine}");
         assert_eq!(flags(5800), hemi_dad_homref_kids, "{engine}: sex-blind twin of 5700");
+        // A hemizygous de novo in the affected son: x_denovo, and the
+        // dominant and recessive segregation checks, as on the sex-blind twin.
+        let denovo_son = vec![("seg_dom", "son"), ("seg_rec", "son"), ("xdn", "son")];
+        assert_eq!(flags(6000), denovo_son, "{engine}: hemizygous de novo");
+        assert_eq!(flags(6100), denovo_son, "{engine}: sex-blind twin of 6000");
         assert_eq!(flags(5300), vec![], "{engine}: everyone carries the alternate");
         assert_eq!(flags(9000), vec![], "{engine}: chrY, both males alternate");
         assert_eq!(flags(1000), vec![("chs", "son"), ("fad", "son")], "{engine}: autosomal control");
@@ -275,7 +283,7 @@ fn tsv_reports_a_hemizygous_alternate_as_two() {
     let (code, stdout, stderr, _) = run("tsv", &["-s", "xr", "-p", "tests/data/ploidy.ped", &flagged_str], false);
     assert_eq!(code, 0, "{stderr}");
     let rows: Vec<&str> = stdout.lines().filter(|l| !l.starts_with('#')).collect();
-    assert_eq!(rows.len(), 2, "{stdout}");
+    assert_eq!(rows.len(), 3, "{stdout}"); // chrX:5000, 5400 and 7000
     for row in rows {
         let cols: Vec<&str> = row.split('\t').collect();
         assert_eq!(cols[2], "son");
@@ -351,7 +359,11 @@ fn review_fixture_with_padding_in_every_position() {
 }
 
 /// A hemizygous kid is never a compound heterozygote: the son's two X
-/// variants in GX sit on his single X. His autosomal pair in GA is found.
+/// variants in GH (one from mom, one from dad) sit on his single X, and
+/// would be paired if a hemizygous alternate were read as het. His
+/// autosomal pair in GA is found. The daughter's pairs in GX are not
+/// called either: at 5100 her father is hom-alt (hemizygous), which
+/// upstream's rule rejects, as after +fixploidy; see the docs.
 #[test]
 fn compound_hets_skip_hemizygous_kids() {
     let tmp = std::env::temp_dir().join(format!("slivar-rs-ploidy-ch-{}", std::process::id()));

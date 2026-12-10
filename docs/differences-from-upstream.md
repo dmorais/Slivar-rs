@@ -41,10 +41,11 @@ Python has no upstream counterpart; how it differs from CPython is in
   attributes are new: `sample.hemi` (the call has one allele and it is
   called) and `sample.ploidy` (the number of alleles in the call, `./.`
   counting 2). Both come from the GT alone: a female with a haploid X call
-  is `hemi`, a male with a diploid X call is not, and MT calls are `hemi`.
-  They hide a FORMAT field named `hemi` or `ploidy`. `sample.GT` has as
-  many entries as the call has alleles, without the padding upstream shows
-  as -2147483647.
+  is `hemi`, a male with a diploid X call is not, and haploid MT calls are
+  `hemi`. In a record with GT they hide a FORMAT field named `hemi` or
+  `ploidy`. `sample.GT` has as many entries as the call has alleles,
+  without the padding upstream shows as -2147483647 (so a diploid call in
+  a record that also has a triploid one has 2 entries, not 3).
 
   Every shipped function (`x_recessive`, `comphet_side`,
   `uniparent_disomy`, `segregating_recessive`, ...) gives the same answer
@@ -53,9 +54,10 @@ Python has no upstream counterpart; how it differs from CPython is in
   through the `hom_alt` branch (AB above 0.98), not the `het` band.
 
   `variant.aaf` is alternate alleles over alleles, summed over the samples
-  of class 0, 1 or 2 with at most one alternate per allele: 3 of 6 for `0`,
-  `0/1`, `1`, `0/1`, and never above 1. With diploid calls only it is
-  upstream's value. `num_hom_alt` includes hemizygous alternates and
+  of class 0, 1 or 2: 3 of 6 for `0`, `0/1`, `1`, `0/1`. A call's
+  alternates are upstream's sum of allele indices (`0/2` counts 2), capped
+  at its number of alleles (a haploid `2` counts 1), so the value never
+  exceeds 1 and with diploid calls only it is upstream's. `num_hom_alt` includes hemizygous alternates and
   `call_rate` counts a haploid `.` as missing. `hwe_score` keeps upstream's
   formula on the hom-ref, het and hom-alt counts, fed with this `aaf`; it
   does not model hemizygous samples. Calls with more than two alleles are
@@ -69,7 +71,8 @@ Python has no upstream counterpart; how it differs from CPython is in
   is hom-alt (a daughter of a hemizygous father) is not paired either.
   `duo-del` and `ddc` keep upstream's reading, padding included, so their
   results are those of upstream and of slivar-rs 0.1.0: a haploid call
-  next to diploid ones is unknown there, and one that is haploid in every
+  next to diploid ones is unknown there (het when the record also has a
+  call with more than two alleles), and one that is haploid in every
   sample is het. `duo-del` skips X and MT but not Y; `ddc` processes MT, and
   X and Y when asked with `--chrom`. The first such record of a run prints
   a warning.
