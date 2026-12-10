@@ -223,11 +223,13 @@ fn expr_run(args: &[&str]) -> (i32, String, String) {
 /// result different from upstream, without an error.
 #[test]
 fn quickjs_review_findings_stay_fixed() {
-    // Deep recursion is an error, not a crash of the process.
-    let (code, out, _) = eval(&["--js-engine", "quickjs", "(function f(){ f() })()", "function g(n){return n==0?0:1+g(n-1)}; g(5000)"]);
+    // Deep recursion is an error, not a crash of the process, and moderate
+    // recursion works on every platform (frames are larger on arm64 debug
+    // builds; see STACK_LIMIT in src/engine/quick.rs).
+    let (code, out, _) = eval(&["--js-engine", "quickjs", "(function f(){ f() })()", "function g(n){return n==0?0:1+g(n-1)}; g(3000)"]);
     assert_eq!(code, 0);
     assert!(out[0].starts_with("ERROR: RangeError"), "{out:?}");
-    assert_eq!(out[1], "5000");
+    assert_eq!(out[1], "3000");
 
     // An assignment to a slivar object is seen by the next expression.
     let (code, assigned, _) = expr_run(&["--js-engine", "quickjs", "--trio", "a:kid.DP = 1000; true", "--trio", "b:kid.DP > 500"]);

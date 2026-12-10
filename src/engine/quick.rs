@@ -31,12 +31,15 @@ thread_local! {
 /// reaches this size.
 const MAX_CACHED_ARRAYS: usize = 4096;
 
-/// QuickJS's own limits. The stack limit must stay at or below 16 MiB:
-/// rquickjs turns anything larger into "no limit", and deep recursion then
-/// overflows the real stack and aborts the process.
+/// QuickJS's own limits. The stack limit must stay at or below 16 MiB
+/// (rquickjs's `MAX_SANE`, 1 << 24): it turns anything larger into "no
+/// limit", and deep recursion then overflows the real stack and aborts the
+/// process. How many JavaScript calls fit in it depends on the platform and
+/// the build: 8 MiB held about 6,500 on x86-64 Linux debug builds but fewer
+/// than 5,000 on arm64 macOS, whose unoptimised frames are larger.
 const MEMORY_LIMIT_MB: usize = 1024;
 pub const OOM_PREFIX: &str = "QuickJS ran out of memory";
-const STACK_LIMIT: usize = 8 << 20;
+const STACK_LIMIT: usize = 16 << 20;
 /// Promise jobs that may throw after one evaluation before the rest are
 /// left for the next one.
 const MAX_FAILED_JOBS: usize = 1000;
