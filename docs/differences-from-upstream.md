@@ -54,28 +54,29 @@ Python has no upstream counterpart; how it differs from CPython is in
   through the `hom_alt` branch (AB above 0.98), not the `het` band.
 
   `variant.aaf` is alternate alleles over alleles, summed over the samples
-  of class 0, 1 or 2: 3 of 6 for `0`, `0/1`, `1`, `0/1`. A call's
-  alternates are upstream's sum of allele indices (`0/2` counts 2), capped
-  at its number of alleles (a haploid `2` counts 1), so the value never
-  exceeds 1 and with diploid calls only it is upstream's. `num_hom_alt` includes hemizygous alternates and
-  `call_rate` counts a haploid `.` as missing. `hwe_score` keeps upstream's
-  formula on the hom-ref, het and hom-alt counts, fed with this `aaf`; it
-  does not model hemizygous samples. Calls with more than two alleles are
-  read as upstream reads them: `alts` is the sum of allele indices, so
-  `0/1/1` is `hom_alt` (and counts 2 of 3 alleles in `aaf`) and `1/1/1` is
-  `unknown`.
+  of class 0, 1 or 2: 3 of 6 for `0`, `0/1`, `1`, `0/1`. A call's alternates
+  are upstream's sum of allele indices (`0/2` counts 2), capped at its
+  number of alleles (a haploid `2` counts 1), so the value never exceeds 1
+  and with diploid calls only it is upstream's. `num_hom_alt` includes
+  hemizygous alternates and `call_rate` counts a haploid `.` as missing.
+  `hwe_score` keeps upstream's formula on the hom-ref, het and hom-alt
+  counts, fed with this `aaf`; it does not model hemizygous samples. Calls
+  with more than two alleles are read as upstream reads them: `alts` is the
+  sum of allele indices, so `0/1/1` is `hom_alt` (and counts 2 of 3 alleles
+  in `aaf`) and `1/1/1` is `unknown`.
 
   `tsv` and `compound-hets` use the same classes, so the genotype column
   prints 2 for a hemizygous alternate and a hemizygous kid is never a
   compound heterozygote; as in upstream, a kid het at a site where a parent
   is hom-alt (a daughter of a hemizygous father) is not paired either.
   `duo-del` and `ddc` keep upstream's reading, padding included, so their
-  results are those of upstream and of slivar-rs 0.1.0: a haploid call
-  next to diploid ones is unknown there (het when the record also has a
-  call with more than two alleles), and one that is haploid in every
-  sample is het. `duo-del` skips X and MT but not Y; `ddc` processes MT, and
-  X and Y when asked with `--chrom`. The first such record of a run prints
-  a warning.
+  results are those of upstream and of slivar-rs 0.1.0: a haploid call next
+  to diploid ones is unknown there; a haploid `1` is het when the record has
+  a call with more than two alleles or when every call is haploid (a haploid
+  `0` stays hom-ref). `duo-del` skips X and MT but not Y; `ddc` processes
+  MT, and X and Y when asked with `--chrom`. The first record with a called
+  haploid allele next to diploid calls prints a warning; the other cases do
+  not.
 - **Stale values.** When a record has no AD field (or a mis-sized one),
   upstream still serves `sample.AB` from the previous record; when a record
   has no GT, it serves the previous record's `het`, `hom_ref`, `alts` and

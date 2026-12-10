@@ -159,13 +159,13 @@ impl SampleGt {
 
 /// Decode a sample's slice of the GT field.
 fn sample_gt(g: &[i32]) -> SampleGt {
-    let called = call_alleles(g);
-    let mut alts = genotype_alts(called);
-    if called.len() == 1 && alts >= 1 {
+    let alleles = call_alleles(g);
+    let mut alts = genotype_alts(alleles);
+    if alleles.len() == 1 && alts >= 1 {
         // A haploid alternate, whichever ALT it is: hom-alt class.
         alts = 2;
     }
-    SampleGt { alts, ploidy: called.len().min(u8::MAX as usize) as u8 }
+    SampleGt { alts, ploidy: alleles.len().min(u8::MAX as usize) as u8 }
 }
 
 /// Number of alternate alleles in a genotype, following hts-nim's `alts`
@@ -350,9 +350,10 @@ pub fn record_gt_class(rec: &Record, buffer: &mut FormatBuffer) -> Vec<i8> {
 }
 
 /// Genotype class per sample as upstream reads it, padding included: a
-/// haploid `1` padded to two alleles is unknown, and in a record where every
-/// call is haploid it is 1 (het). Kept for `duo-del` and `ddc`, whose
-/// results then stay those of upstream and of slivar-rs 0.1.0.
+/// haploid call padded to two alleles is unknown, and a haploid `1` is het
+/// when every call is haploid or when the record has a call with more than
+/// two alleles. Kept for `duo-del` and `ddc`, whose results then stay those
+/// of upstream and of slivar-rs 0.1.0.
 pub fn record_gt_class_upstream(rec: &Record, buffer: &mut FormatBuffer) -> Vec<i8> {
     static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     let n_samples = rec.sample_count() as usize;
@@ -540,8 +541,9 @@ impl VariantHost<'_> {
         let rec = self.rec;
         let calc = !self.pv.alts.is_empty();
         let c = self.pv.counts;
-        // Alternate alleles over called alleles. With diploid calls only this
-        // is upstream's (2 * hom_alt + het) / (2 * called samples).
+        // Alternate alleles over the alleles of the calls of class 0, 1 or 2.
+        // With diploid calls only this is upstream's
+        // (2 * hom_alt + het) / (2 * called samples).
         let aaf = if self.pv.all_alleles > 0 { self.pv.alt_alleles as f64 / self.pv.all_alleles as f64 } else { 0.0 };
         Ok(Some(match name {
             "FILTER" => Value::str(&filter_names(rec)),

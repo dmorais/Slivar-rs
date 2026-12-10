@@ -362,8 +362,9 @@ fn review_fixture_with_padding_in_every_position() {
 /// variants in GH (one from mom, one from dad) sit on his single X, and
 /// would be paired if a hemizygous alternate were read as het. His
 /// autosomal pair in GA is found. The daughter's pairs in GX are not
-/// called either: at 5100 her father is hom-alt (hemizygous), which
-/// upstream's rule rejects, as after +fixploidy; see the docs.
+/// called either: at 5100 and 5600 her father is hom-alt (hemizygous or
+/// 1/1), which upstream's rule rejects, as after +fixploidy; 5000 and
+/// 5400 both come from her mother. See the docs.
 #[test]
 fn compound_hets_skip_hemizygous_kids() {
     let tmp = std::env::temp_dir().join(format!("slivar-rs-ploidy-ch-{}", std::process::id()));
