@@ -1,7 +1,7 @@
 //! `compound-hets`: find pairs of heterozygous variants in the same gene
 //! that sit on different parental chromosomes, from a pre-filtered VCF.
 
-use crate::evaluator::{detect_gene_fields_among, info_string, record_alts};
+use crate::evaluator::{detect_gene_fields_among, info_string, record_gt_class};
 use crate::impact::GeneFields;
 use crate::ped::{self, Sample};
 use crate::vcfio::{FormatBuffer, VcfReader, VcfWriter};
@@ -202,13 +202,13 @@ impl Caller<'_> {
             let keys: Vec<String> = variants.iter().map(|&v| variant_key(&records[v])).collect::<Result<_>>()?;
             let samples: Vec<HashSet<String>> = variants.iter().map(|&v| listed_samples(&records[v], self.sample_fields)).collect();
             let mut alts: Vec<Option<Vec<i8>>> = vec![None; variants.len()];
-            alts[0] = Some(record_alts(&records[variants[0]], &mut self.buffer));
+            alts[0] = Some(record_gt_class(&records[variants[0]], &mut self.buffer));
 
             for ai in 1..variants.len() {
                 if filtering && samples[ai].is_empty() {
                     continue;
                 }
-                let a = record_alts(&records[variants[ai]], &mut self.buffer);
+                let a = record_gt_class(&records[variants[ai]], &mut self.buffer);
                 if a.is_empty() {
                     // No GT in this record: it cannot be part of a pair.
                     eprintln!("[slivar compound-het] warning: {} has no genotypes; skipping it", keys[ai]);

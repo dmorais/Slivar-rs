@@ -1,7 +1,7 @@
 //! `duo-del`: find de novo deletions in parent-child duos from runs of SNPs
 //! the parent did not transmit.
 
-use crate::evaluator::{filter_names, record_alts};
+use crate::evaluator::{filter_names, record_gt_class_upstream};
 use crate::expr_cmd::{read_maybe_gzipped, ExcludeRegions};
 use crate::gnotate::Gnotater;
 use crate::ped::{self, Sample};
@@ -330,7 +330,7 @@ pub fn run(args: &DuoDelArgs) -> Result<()> {
             continue;
         }
         dps.push((0..n_samples).map(|i| clamp16(ad[2 * i]).wrapping_add(clamp16(ad[2 * i + 1]))).collect());
-        let alts = record_alts(&rec, &mut buffer);
+        let alts = record_gt_class_upstream(&rec, &mut buffer);
         if alts.len() != n_samples {
             continue;
         }

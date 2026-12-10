@@ -64,12 +64,22 @@ struct Shared {
 /// Data recomputed for each variant.
 #[derive(Default)]
 struct PerVariant {
-    /// Decoded GT allele values (0 = REF, -1 = missing), `ploidy` per sample.
+    /// Decoded GT allele values (0 = REF, -1 = missing, `GT_PAD` for the
+    /// padding of a shorter call), `width` per sample.
     gt: Vec<i32>,
-    ploidy: usize,
+    /// Alleles stored per sample in the GT field: the largest ploidy of the record.
+    width: usize,
     /// Number of alternate alleles per sample; -1 when unknown.
     alts: Vec<i8>,
+    /// Alleles actually called per sample (1 for a haploid call, 2 for a
+    /// diploid one); the padding of a haploid call in a diploid field is not
+    /// counted.
+    ploidy: Vec<u8>,
     counts: [usize; 4],
+    /// Alternate alleles and called alleles summed over the samples that
+    /// have a called genotype; `aaf` is their ratio.
+    alt_alleles: usize,
+    called_alleles: usize,
     fmt: Vec<FmtField>,
     /// AB computed from AD (upstream prefers it over an AB field that follows AD).
     computed_ab: Option<Vec<f32>>,
@@ -84,17 +94,65 @@ struct PerVariant {
     buffer: FormatBuffer,
 }
 
-/// Decode one raw GT entry the way the upstream binary does. Padding of a
-/// haploid call in a diploid field becomes a large negative number.
+/// htslib's end-of-vector marker: it pads a call that has fewer alleles than
+/// the widest call of the record (a haploid `1` next to a diploid `0/1`).
+pub const GT_PAD: i32 = i32::MIN + 1;
+
+/// Decode one raw GT entry. The padding of a shorter call keeps htslib's
+/// marker (`GT_PAD`).
 fn allele_value(raw: i32) -> i32 {
-    if raw == i32::MIN + 1 {
-        // The padding of a haploid call keeps htslib's marker, as upstream shows it.
+    if raw == GT_PAD {
         return raw;
     }
     (raw >> 1) - 1
 }
 
-/// Number of alternate alleles in a genotype, following hts-nim's `alts`.
+/// The alleles a sample actually has at a site: its slice of the GT field
+/// without the padding. Only the padding is dropped, not missing alleles
+/// (`.`), so `./.` keeps two alleles and `.` keeps one.
+fn called_alleles(g: &[i32]) -> &[i32] {
+    let n = g.iter().position(|&a| a == GT_PAD).unwrap_or(g.len());
+    &g[..n]
+}
+
+/// A sample's genotype at one site: number of alternate alleles (-1 when
+/// unknown) and number of called alleles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SampleGt {
+    pub alts: i8,
+    pub ploidy: u8,
+}
+
+impl SampleGt {
+    /// The sample has a single, called allele here: a male on X or Y outside
+    /// the pseudoautosomal regions, or a mitochondrial call.
+    pub fn hemi(self) -> bool {
+        self.ploidy == 1 && self.alts >= 0
+    }
+    pub fn hom_ref(self) -> bool {
+        self.alts == 0
+    }
+    /// Heterozygous: one alternate allele among at least two called alleles.
+    pub fn het(self) -> bool {
+        self.alts == 1 && self.ploidy != 1
+    }
+    /// Every called allele is the alternate: `1/1`, or the hemizygous `1`.
+    pub fn hom_alt(self) -> bool {
+        self.alts == 2 || (self.alts == 1 && self.ploidy == 1)
+    }
+    pub fn unknown(self) -> bool {
+        !(0..=2).contains(&self.alts)
+    }
+}
+
+/// Decode a sample's slice of the GT field.
+fn sample_gt(g: &[i32]) -> SampleGt {
+    let called = called_alleles(g);
+    SampleGt { alts: genotype_alts(called), ploidy: called.len().min(u8::MAX as usize) as u8 }
+}
+
+/// Number of alternate alleles in a genotype, following hts-nim's `alts`
+/// for the alleles a sample has (see `called_alleles`).
 fn genotype_alts(g: &[i32]) -> i8 {
     if g.len() == 2 {
         let (g0, g1) = (g[0], g[1]);
@@ -251,21 +309,39 @@ pub fn has_flag(rec: &Record, name: &str) -> bool {
     }
 }
 
-/// Number of alternate alleles per sample (-1 when unknown); empty when the
-/// record has no GT.
-pub fn record_alts(rec: &Record, buffer: &mut FormatBuffer) -> Vec<i8> {
+/// Genotype of every sample of a record; empty when the record has no GT.
+pub fn record_genotypes(rec: &Record, buffer: &mut FormatBuffer) -> Vec<SampleGt> {
     let n_samples = rec.sample_count() as usize;
     if n_samples == 0 {
         return Vec::new();
     }
     match buffer.integers(rec, "GT") {
         Some(raw) if raw.len() >= n_samples => {
-            let ploidy = raw.len() / n_samples;
+            let width = raw.len() / n_samples;
             let decoded: Vec<i32> = raw.iter().map(|&a| allele_value(a)).collect();
-            decoded.chunks(ploidy).map(genotype_alts).collect()
+            decoded.chunks(width).map(sample_gt).collect()
         }
         _ => Vec::new(),
     }
+}
+
+/// Genotype class per sample for the subcommands that reason on 0/1/2:
+/// 0 hom-ref, 1 het, 2 hom-alt, -1 unknown. A hemizygous alternate is 2,
+/// which is what upstream sees after `bcftools +fixploidy -f 2`; a hemizygous
+/// kid is thus never a compound heterozygote. Empty when the record has no GT.
+pub fn record_gt_class(rec: &Record, buffer: &mut FormatBuffer) -> Vec<i8> {
+    record_genotypes(rec, buffer).iter().map(|g| if g.hemi() && g.alts == 1 { 2 } else { g.alts }).collect()
+}
+
+/// Genotype class per sample as upstream reads it: a call shorter than the
+/// widest call of the record (a haploid `1` next to `0/1`) is unknown, and a
+/// record where every call is haploid gives 0 or 1 (het). For `duo-del` and
+/// `ddc`, which work on autosomes: a haploid call there is a caller artefact,
+/// not a hemizygous genotype.
+pub fn record_gt_class_upstream(rec: &Record, buffer: &mut FormatBuffer) -> Vec<i8> {
+    let gts = record_genotypes(rec, buffer);
+    let width = gts.iter().map(|g| g.ploidy).max().unwrap_or(0);
+    gts.iter().map(|g| if g.ploidy < width { -1 } else { g.alts }).collect()
 }
 
 pub fn filter_names(rec: &Record) -> String {
@@ -333,6 +409,7 @@ impl VariantHost<'_> {
         let rel = &shared.relatives[i];
         let has_gt = !self.pv.alts.is_empty();
         let alt = self.pv.alts.get(i).copied().unwrap_or(-1);
+        let gt = SampleGt { alts: alt, ploidy: self.pv.ploidy.get(i).copied().unwrap_or(0) };
         Ok(Some(match name {
             "affected" => Value::Bool(s.affected),
             "phenotype" => Value::str(&s.phenotype),
@@ -350,15 +427,17 @@ impl VariantHost<'_> {
                 Some(k) => k.clone(),
                 None => return Ok(None),
             },
-            "hom_ref" if has_gt => Value::Bool(alt == 0),
-            "het" if has_gt => Value::Bool(alt == 1),
-            "hom_alt" if has_gt => Value::Bool(alt == 2),
-            "unknown" if has_gt => Value::Bool(!(0..=2).contains(&alt)),
+            "hom_ref" if has_gt => Value::Bool(gt.hom_ref()),
+            "het" if has_gt => Value::Bool(gt.het()),
+            "hom_alt" if has_gt => Value::Bool(gt.hom_alt()),
+            "unknown" if has_gt => Value::Bool(gt.unknown()),
             "alts" if has_gt => Value::Num(f64::from(alt)),
-            "GT" if self.pv.ploidy > 0 => {
-                let p = self.pv.ploidy;
+            "hemi" if has_gt => Value::Bool(gt.hemi()),
+            "ploidy" if has_gt => Value::Num(f64::from(gt.ploidy)),
+            "GT" if self.pv.width > 0 => {
+                let p = self.pv.width;
                 match self.pv.gt.get(i * p..(i + 1) * p) {
-                    Some(g) => Value::array(g.iter().map(|&a| Value::Num(f64::from(a))).collect()),
+                    Some(g) => Value::array(called_alleles(g).iter().map(|&a| Value::Num(f64::from(a))).collect()),
                     None => return Ok(None),
                 }
             }
@@ -427,8 +506,9 @@ impl VariantHost<'_> {
         let rec = self.rec;
         let calc = !self.pv.alts.is_empty();
         let c = self.pv.counts;
-        let total: usize = c.iter().sum();
-        let aaf = if c[3] != total { (2 * c[2] + c[1]) as f64 / (2 * total - 2 * c[3]) as f64 } else { 0.0 };
+        // Alternate alleles over called alleles. With diploid calls only this
+        // is upstream's (2 * hom_alt + het) / (2 * called samples).
+        let aaf = if self.pv.called_alleles > 0 { self.pv.alt_alleles as f64 / self.pv.called_alleles as f64 } else { 0.0 };
         Ok(Some(match name {
             "FILTER" => Value::str(&filter_names(rec)),
             "CHROM" => {
@@ -734,20 +814,37 @@ impl Evaluator {
         pv.computed_ab = None;
         pv.gt.clear();
         pv.alts.clear();
-        pv.ploidy = 0;
+        pv.ploidy.clear();
+        pv.width = 0;
         pv.counts = [0; 4];
+        pv.alt_alleles = 0;
+        pv.called_alleles = 0;
         pv.fmt = raw_fmt_fields(rec);
 
         if n_samples > 0 && pv.fmt.iter().any(|f| f.name == "GT") {
             if let Some(raw) = pv.buffer.integers(rec, "GT") {
-                pv.ploidy = raw.len() / n_samples;
+                pv.width = raw.len() / n_samples;
                 pv.gt = raw.iter().map(|&a| allele_value(a)).collect();
-                if pv.ploidy > 0 {
-                    pv.alts = pv.gt.chunks(pv.ploidy).map(genotype_alts).collect();
-                }
-                for &a in &pv.alts {
-                    let bucket = if (0..=2).contains(&a) { a as usize } else { 3 };
-                    pv.counts[bucket] += 1;
+                if pv.width > 0 {
+                    for g in pv.gt.chunks(pv.width).map(sample_gt) {
+                        pv.alts.push(g.alts);
+                        pv.ploidy.push(g.ploidy);
+                        // A hemizygous alternate counts with the homozygous
+                        // alternates; `alts` above 2 (ploidy over 2) counts
+                        // as unknown, as upstream does.
+                        let bucket = if g.hom_alt() {
+                            2
+                        } else if (0..=2).contains(&g.alts) {
+                            g.alts as usize
+                        } else {
+                            3
+                        };
+                        pv.counts[bucket] += 1;
+                        if bucket != 3 {
+                            pv.alt_alleles += g.alts as usize;
+                            pv.called_alleles += usize::from(g.ploidy);
+                        }
+                    }
                 }
             }
         }
@@ -1019,10 +1116,33 @@ mod tests {
         assert_eq!(genotype_alts(&[-1, -1]), -1);
         assert_eq!(genotype_alts(&[-1, 1]), 1); // ./1
         assert_eq!(genotype_alts(&[0, -1]), 0); // 0/.
-        assert_eq!(genotype_alts(&[1, i32::MIN + 1]), -1); // haploid call padded to diploid
         assert_eq!(genotype_alts(&[-1]), -1);
         assert_eq!(genotype_alts(&[1]), 1);
         assert_eq!(genotype_alts(&[0, 1, 1]), 2);
+    }
+
+    #[test]
+    fn haploid_calls_keep_their_own_ploidy() {
+        let hemi_alt = sample_gt(&[1, GT_PAD]); // `1` next to a diploid sample
+        assert_eq!(hemi_alt, SampleGt { alts: 1, ploidy: 1 });
+        assert!(hemi_alt.hemi() && hemi_alt.hom_alt() && !hemi_alt.het() && !hemi_alt.unknown());
+
+        let hemi_ref = sample_gt(&[0]); // every sample of the record haploid
+        assert_eq!(hemi_ref, SampleGt { alts: 0, ploidy: 1 });
+        assert!(hemi_ref.hemi() && hemi_ref.hom_ref() && !hemi_ref.hom_alt());
+
+        let missing = sample_gt(&[-1, GT_PAD]); // `.`
+        assert_eq!(missing, SampleGt { alts: -1, ploidy: 1 });
+        assert!(missing.unknown() && !missing.hemi());
+
+        let het = sample_gt(&[0, 1]);
+        assert_eq!(het, SampleGt { alts: 1, ploidy: 2 });
+        assert!(het.het() && !het.hemi() && !het.hom_alt());
+        assert!(sample_gt(&[1, 1]).hom_alt() && !sample_gt(&[1, 1]).hemi());
+        assert_eq!(sample_gt(&[-1, -1]), SampleGt { alts: -1, ploidy: 2 });
+        assert_eq!(sample_gt(&[0, 1, GT_PAD]), SampleGt { alts: 1, ploidy: 2 }); // diploid in a triploid record
+        assert_eq!(sample_gt(&[1, 1, 1]), SampleGt { alts: 3, ploidy: 3 });
+        assert!(sample_gt(&[1, 1, 1]).unknown());
     }
 
     #[test]

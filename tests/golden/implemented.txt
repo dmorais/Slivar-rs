@@ -16,10 +16,6 @@ info_missing_field
 two_families
 rv_ad_missing
 rv_first_sample_missing
-rv_ploidy_trio
-rv_ploidy_sample
-rv_ploidy_counts
-rv_ploidy_callrate
 rv_info_ac_index
 rv_info_af_index
 rv_info_ac_length

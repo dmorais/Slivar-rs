@@ -2,7 +2,17 @@
 
 ## Unreleased
 
-Nothing yet.
+- Sex-aware genotypes. A haploid call (`1`, `0` or `.` for a male on X or Y,
+  or on MT) is read as the hemizygous call it is, on its own or next to
+  diploid calls in the same record, so a VCF from a sex-aware caller
+  (DRAGEN, GATK with per-sample ploidy) no longer needs
+  `bcftools +fixploidy` before slivar-rs. A haploid `1` is `hom_alt` with
+  `alts` 1; two new sample attributes, `hemi` and `ploidy`, tell a haploid
+  call from a diploid one; `sample.GT` has one entry per called allele; and
+  `variant.aaf` counts alleles by ploidy. Diploid calls are read exactly as
+  before. Upstream reads a haploid call next to a diploid one as unknown;
+  the details are in
+  [differences-from-upstream.md](differences-from-upstream.md#genotypes-and-fields).
 
 ## 0.1.0 (2026-12-10)
 

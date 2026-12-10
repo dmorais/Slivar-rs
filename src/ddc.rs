@@ -2,7 +2,7 @@
 //! values of variants that are inherited or that violate Mendelian
 //! inheritance, and write an interactive HTML page to explore cutoffs.
 
-use crate::evaluator::{filter_names, record_alts};
+use crate::evaluator::{filter_names, record_gt_class_upstream};
 use crate::nimtable::iteration_order;
 use crate::ped::{self, Sample};
 use crate::vcfio::{FormatBuffer, VcfReader};
@@ -382,7 +382,7 @@ pub fn run(args: &DdcArgs) -> Result<()> {
             Some(i) if fmts[i].len() == n_samples => &fmts[i],
             _ => &[],
         };
-        let alts = record_alts(&rec, &mut buffer);
+        let alts = record_gt_class_upstream(&rec, &mut buffer);
         if alts.len() != n_samples {
             continue;
         }

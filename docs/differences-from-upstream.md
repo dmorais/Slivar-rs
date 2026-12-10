@@ -17,6 +17,43 @@ Python has no upstream counterpart; how it differs from CPython is in
 
 ## Genotypes and fields
 
+- **Haploid calls** (`1`, `0`, `.`: males on X and Y outside the
+  pseudoautosomal regions, mitochondria, any sex-aware caller). Upstream
+  has no notion of ploidy. In a record where every call is haploid, `1` is
+  `het`; in a record that mixes haploid and diploid calls (a male next to a
+  female), htslib pads the haploid call and upstream reads it as `unknown`,
+  so every male X call in a joint VCF is lost unless the VCF goes through
+  `bcftools +fixploidy -f 2` first. slivar-rs reads each sample's own
+  alleles:
+
+  | call | `alts` | `hom_ref` | `het` | `hom_alt` | `unknown` | `hemi` | `ploidy` |
+  |---|---|---|---|---|---|---|---|
+  | `0` | 0 | true | | | | true | 1 |
+  | `1` | 1 | | | true | | true | 1 |
+  | `.` | -1 | | | | true | | 1 |
+  | `0/1` | 1 | | true | | | | 2 |
+  | `1/1` | 2 | | | true | | | 2 |
+
+  Two attributes are new: `sample.hemi` (the sample has one called allele
+  here) and `sample.ploidy` (the number of alleles in its call). `sample.GT`
+  has as many entries as the call has alleles, without the padding upstream
+  shows as -2147483647. The shipped X-linked functions
+  (`x_recessive`, `segregating_recessive` on X, ...) give the same answer on
+  a sex-aware VCF and on the sex-blind VCF of the same site: a hemizygous
+  alternate passes `hq1` through the `hom_alt` branch (AB above 0.98), not
+  the `het` band. `variant.aaf` is alternate alleles over called alleles
+  (3 of 6 for `0`, `0/1`, `1`, `0/1`), `num_hom_alt` includes hemizygous
+  alternates, and `call_rate` counts a haploid `.` as missing.
+  `hwe_score` keeps upstream's formula on the hom-ref, het and hom-alt counts,
+  which does not model hemizygous samples. Calls with more than two alleles
+  (`0/1/1`) are read as upstream reads them: `alts` is the sum, so `0/1/1`
+  is `hom_alt`.
+
+  `tsv` and `compound-hets` read a hemizygous alternate as genotype 2 (what
+  upstream sees after `+fixploidy -f 2`), so a hemizygous kid is never a
+  compound heterozygote. `duo-del` and `ddc` work on autosomes and keep
+  upstream's reading of a padded haploid call as unknown, because such a
+  call there is a caller artefact rather than a hemizygous genotype.
 - **Stale values.** When a record has no AD field (or a mis-sized one),
   upstream still serves `sample.AB` from the previous record; when a record
   has no GT, it serves the previous record's `het`, `hom_ref`, `alts` and
