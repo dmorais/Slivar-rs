@@ -69,8 +69,8 @@ Python has no upstream counterpart; how it differs from CPython is in
 
   `tsv` and `compound-hets` use the same classes, so the genotype column
   prints 2 for a hemizygous alternate and a hemizygous kid is never a
-  compound heterozygote. A hemizygous parent at a biallelic site is read as
-  transmitting one allele: a daughter het at one site from her hemizygous
+  compound heterozygote. A hemizygous parent carrying the first ALT is read
+  as transmitting one allele: a daughter het at one site from her hemizygous
   father and het at another from her mother is a compound heterozygote, in
   `compound-hets` and in the shipped `comphet_side`. Upstream after
   `+fixploidy -f 2` never pairs it, because the father reads as `1/1`; a

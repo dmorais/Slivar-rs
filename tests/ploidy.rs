@@ -416,15 +416,15 @@ fn female_haploid_x_call_warns_once() {
 /// `compound-hets` and in `comphet_side`; a father's haploid `1` at such a
 /// site is (gene GI).
 #[test]
-fn hemizygous_father_at_a_multiallelic_site_does_not_transmit() {
+fn hemizygous_father_transmits_the_first_alt_only() {
     let tmp = std::env::temp_dir().join(format!("slivar-rs-ploidy-multi-{}", std::process::id()));
     fs::create_dir_all(&tmp).unwrap();
     let vcf = tmp.join("m.vcf");
     let header = fs::read_to_string(repo().join("tests/data/ploidy.vcf")).unwrap();
     let header: String = header.lines().filter(|l| l.starts_with('#')).map(|l| format!("{l}\n")).collect();
-    // GX: 5000 dad `2` (ALT T; AD gives him AB 1.0 on G so hq1 passes and only
-    // the allele check can reject him), daughter 0/1 (ALT G); 5100 dad `0`,
-    // mom 0/1, daughter 0/1.
+    // GX: 5000 dad `2` (ALT T; AD[1] = 10 lets him pass hq1's depth check,
+    // AD[0] + AD[1] >= 6, so only the allele check can reject him), daughter
+    // 0/1 (ALT G); 5100 dad `0`, mom 0/1, daughter 0/1.
     // GH: the same at a biallelic site with dad `1` at 7000: a pair.
     // GI: dad `1` at a multiallelic site (8000): still the first ALT, a pair.
     fs::write(
