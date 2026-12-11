@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Nothing yet.
+
+## 0.3.0 (2026-12-11)
+
 - `compound-hets` and the shipped `comphet_side` read a hemizygous parent
   carrying the first ALT as transmitting one allele, so a daughter het from
   her hemizygous father at one site and from her mother at another is a
@@ -10,6 +14,12 @@
   haploid genotype on X.
 - README: how to combine `sample.hemi` with the pedigree sex and the
   chromosome.
+
+Tested: 152 tests, the 23 golden cases against upstream unchanged (every
+`compound-hets` case among them), three independent reviews. On
+`+fixploidy` input the output is byte-identical to 0.2.0; on sex-aware
+input `compound-hets` and `comphet_side` can add X-linked pairs for a
+daughter with a hemizygous father and never remove a call.
 
 ## 0.2.0 (2026-12-11)
 
