@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Nothing yet.
+
+## 0.2.0 (2026-12-11)
+
 - Sex-aware genotypes. A haploid call (`1` or `0` for a male on X or Y, or
   on MT) is read as the hemizygous call it is, and a haploid `.` as missing,
   on their own or next to diploid calls in the same record, so a VCF from a
@@ -14,6 +18,24 @@
   `duo-del` and `ddc` read every call as before. Upstream reads a haploid
   call next to a diploid one as unknown; the details are in
   [differences-from-upstream.md](differences-from-upstream.md#genotypes-and-fields).
+
+- `compound-hets` tests the sample tags before it copies the CSQ string, so
+  records without a tag (almost all of them) cost no copy. On 20 WGS
+  families from 1000 Genomes with VEP annotation it was 12% slower than
+  upstream 0.3.1; on the same kind of input it is now about twice as fast
+  as before. Output unchanged. Diagnosed by Julien Tremblay.
+- The QuickJS engine's stack limit is 16 MiB (was 8 MiB): a 5,000-deep
+  recursion failed on arm64 macOS debug builds, where frames are larger.
+- `highest_impact_order` follows upstream 0.3.4's `default-order.txt`, which
+  added `coding_transcript` and `sequence`; the numbers differ from 0.3.1's.
+  See [differences-from-upstream.md](differences-from-upstream.md#expr).
+
+Tested on 20 WGS DRAGEN trios from 1000 Genomes (Julien Tremblay): `expr`
+and `compound-hets` output identical to 0.1.0 on the diploid input, and on
+two families with the male X and Y calls rewritten as haploid (485,000
+records), identical to the `+fixploidy -f 2` workflow, 21,248
+`x_linked_recessive` tags among them. `tsv`, `ddc` and `duo-del` were not
+run on real data for this release.
 
 ## 0.1.0 (2026-12-10)
 

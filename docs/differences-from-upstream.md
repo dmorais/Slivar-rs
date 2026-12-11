@@ -162,6 +162,10 @@ ES5). On JavaScript upstream accepts:
 
 ## expr
 
+- **`highest_impact_order`:** the numbers follow upstream 0.3.4's
+  `default-order.txt`, which added `coding_transcript` and `sequence`.
+  Output from upstream 0.3.1 numbers the impacts differently; everything
+  else is the same.
 - **Truncated or corrupt input read with `--region`:** upstream stops at the
   damage and exits 0 with part of the variants. slivar-rs exits with an
   error.
