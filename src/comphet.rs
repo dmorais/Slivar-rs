@@ -319,16 +319,17 @@ pub fn run(args: &CompHetArgs) -> Result<()> {
             }
             last_rid = rec.rid();
         }
+        // Most records carry no sample tag: test that before copying the CSQ,
+        // which is long. Upstream reads the CSQ first (into a reused buffer).
+        if !args.sample_field.is_empty() && !args.sample_field.iter().any(|f| info_string(&rec, f).is_some_and(|v| !v.is_empty())) {
+            // No sample passed the earlier filters for this variant.
+            continue;
+        }
         for g in &gene_fields {
             let Some(csqs) = info_string(&rec, &g.csq_field).filter(|c| !c.is_empty()) else { continue };
-            if args.sample_field.is_empty() {
-                if !warned_no_fields {
-                    eprintln!("[slivar compound-het] WARNING: no sample fields specified, using only genotypes to call compound hets");
-                    warned_no_fields = true;
-                }
-            } else if !args.sample_field.iter().any(|f| info_string(&rec, f).is_some_and(|v| !v.is_empty())) {
-                // No sample passed the earlier filters for this variant.
-                continue;
+            if args.sample_field.is_empty() && !warned_no_fields {
+                eprintln!("[slivar compound-het] WARNING: no sample fields specified, using only genotypes to call compound hets");
+                warned_no_fields = true;
             }
             let mut seen: HashSet<&str> = HashSet::new();
             for csq in csqs.split(',') {
