@@ -68,8 +68,8 @@ def x_recessive(kid, mom, dad):
 
 
 def solo_ch_het_side(sample):
-    """Heterozygous (one side of a compound het); a hemizygous alternate (a father on X) counts too."""
-    return (sample.het or (sample.hemi and sample.hom_alt)) and hq1(sample)
+    """Heterozygous (one side of a compound het); a hemizygous call to the first alternate (a father on X) counts too."""
+    return (sample.het or (sample.hemi and sample.GT[0] == 1)) and hq1(sample)
 
 
 def comphet_side(kid, mom, dad):

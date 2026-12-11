@@ -35,7 +35,10 @@ slivar-rs runs no JavaScript or Python interpreter you have to install.
 
 `js/slivar-functions.js` holds upstream's ready-made inheritance functions
 (`denovo`, `recessive`, `x_denovo`, `comphet_side`, `segregating_dominant`,
-...), and `py/slivar-functions.py` the same functions in Python.
+...), and `py/slivar-functions.py` the same functions in Python. One
+differs from upstream: `comphet_side` accepts a hemizygous parent as a
+transmitting side (see
+[differences-from-upstream.md](docs/differences-from-upstream.md)).
 
 ## Install
 
@@ -269,9 +272,10 @@ hemizygous on X", combine it with the pedigree sex and the chromosome:
     sample.sex == 'male' && (variant.CHROM == 'chrX' || variant.CHROM == 'X') && sample.hemi
 
 or in Python `sample.sex == 'male' and variant.CHROM in ('chrX', 'X') and
-sample.hemi`. With `!sample.hemi` the same line finds a male called diploid
-on X by a sex-blind caller. A female with a haploid call on X is reported
-once per run on stderr.
+sample.hemi`. With `sample.ploidy == 2` in place of `sample.hemi`, the same
+line finds a male called diploid on X by a sex-blind caller. `expr` reports
+once per run, on stderr, a pedigree female with a called haploid genotype
+on X.
 
 ## Documentation
 

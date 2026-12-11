@@ -342,9 +342,8 @@ pub fn record_genotypes(rec: &Record, buffer: &mut FormatBuffer) -> Vec<SampleGt
     }
 }
 
-/// Genotype class per sample (`SampleGt::alts`) for `tsv` and
-/// `compound-hets`: a hemizygous alternate is 2, so a hemizygous kid is never
-/// a compound heterozygote. Empty when the record has no GT.
+/// Genotype class per sample (`SampleGt::alts`) for `tsv`: a hemizygous
+/// alternate is 2. Empty when the record has no GT.
 pub fn record_gt_class(rec: &Record, buffer: &mut FormatBuffer) -> Vec<i8> {
     record_genotypes(rec, buffer).iter().map(|g| g.alts).collect()
 }
@@ -889,11 +888,11 @@ impl Evaluator {
 
         // A female with a haploid call on X: the pedigree sex or the caller's
         // sex is wrong (45,X aside). Reported once; Y and MT are haploid for everyone.
-        if !self.warned_female_haploid && pv.ploidy.contains(&1) {
-            let chrom = rec.rid().and_then(|r| rec.header().rid2name(r).ok()).map(|c| String::from_utf8_lossy(c).into_owned()).unwrap_or_default();
-            if chrom == "chrX" || chrom == "X" {
-                let female = (0..pv.ploidy.len()).find(|&i| pv.ploidy[i] == 1 && pv.alts[i] >= 0 && self.shared.samples.get(i).is_some_and(|s| s.sex == crate::ped::Sex::Female));
-                if let Some(i) = female {
+        if !self.warned_female_haploid {
+            let female = (0..pv.ploidy.len()).find(|&i| pv.ploidy[i] == 1 && pv.alts[i] >= 0 && self.shared.samples.get(i).is_some_and(|s| s.sex == crate::ped::Sex::Female));
+            if let Some(i) = female {
+                let chrom = rec.rid().and_then(|r| rec.header().rid2name(r).ok()).map(|c| String::from_utf8_lossy(c).into_owned()).unwrap_or_default();
+                if chrom == "chrX" || chrom == "X" {
                     self.warned_female_haploid = true;
                     eprintln!(
                         "[slivar] warning: {} is female in the pedigree but has a haploid call at {chrom}:{}; check the pedigree sex or the caller's. Reported once.",

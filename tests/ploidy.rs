@@ -387,7 +387,7 @@ fn compound_hets_skip_hemizygous_kids() {
 }
 
 /// A female with a called haploid genotype on X gets one warning per run;
-/// a haploid `.` on Y (normal for a female) gets none.
+/// a haploid call on Y (first record: mom `1`, daughter `0`) gets none.
 #[test]
 fn female_haploid_x_call_warns_once() {
     let tmp = std::env::temp_dir().join(format!("slivar-rs-ploidy-warn-{}", std::process::id()));
@@ -398,7 +398,7 @@ fn female_haploid_x_call_warns_once() {
     fs::write(
         &vcf,
         format!(
-            "{header}chrX\t100\t.\tA\tG\t50\tPASS\t.\tGT\t0\t1\t1\t0/1\nchrX\t200\t.\tA\tG\t50\tPASS\t.\tGT\t0\t0\t1\t0/0\nchrY\t300\t.\tA\tG\t50\tPASS\t.\tGT\t1\t.\t1\t.\n"
+            "{header}chrY\t50\t.\tA\tG\t50\tPASS\t.\tGT\t1\t1\t1\t0\nchrX\t100\t.\tA\tG\t50\tPASS\t.\tGT\t0\t1\t1\t0/1\nchrX\t200\t.\tA\tG\t50\tPASS\t.\tGT\t0\t0\t1\t0/0\nchrY\t300\t.\tA\tG\t50\tPASS\t.\tGT\t1\t.\t1\t.\n"
         ),
     )
     .unwrap();
@@ -408,5 +408,43 @@ fn female_haploid_x_call_warns_once() {
     let warnings: Vec<&str> = stderr.lines().filter(|l| l.contains("female in the pedigree but has a haploid call")).collect();
     assert_eq!(warnings.len(), 1, "{stderr}");
     assert!(warnings[0].contains("mom") && warnings[0].contains("chrX:100"), "{}", warnings[0]);
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+/// At a multiallelic site a father's haploid `2` is a call to another ALT
+/// than the daughter's `0/1`: it is not a transmitting side, in
+/// `compound-hets` and in `comphet_side`.
+#[test]
+fn hemizygous_father_at_a_multiallelic_site_does_not_transmit() {
+    let tmp = std::env::temp_dir().join(format!("slivar-rs-ploidy-multi-{}", std::process::id()));
+    fs::create_dir_all(&tmp).unwrap();
+    let vcf = tmp.join("m.vcf");
+    let header = fs::read_to_string(repo().join("tests/data/ploidy.vcf")).unwrap();
+    let header: String = header.lines().filter(|l| l.starts_with('#')).map(|l| format!("{l}\n")).collect();
+    // GX: 5000 dad `2` (ALT T), daughter 0/1 (ALT G); 5100 dad `0`, mom 0/1, daughter 0/1.
+    // GH: the same with dad `1` at 7000: a pair.
+    fs::write(
+        &vcf,
+        format!(
+            "{header}chrX\t5000\t.\tA\tG,T\t50\tPASS\tBCSQ=missense|GX\tGT:AD:DP:GQ\t2:0,0,30:30:99\t0/0:30,0,0:30:99\t0:30,0,0:30:99\t0/1:15,15,0:30:99\n\
+             chrX\t5100\t.\tA\tG\t50\tPASS\tBCSQ=missense|GX\tGT:AD:DP:GQ\t0:30,0:30:99\t0/1:15,15:30:99\t0:30,0:30:99\t0/1:15,15:30:99\n\
+             chrX\t7000\t.\tA\tG\t50\tPASS\tBCSQ=missense|GH\tGT:AD:DP:GQ\t1:0,30:30:99\t0/0:30,0:30:99\t0:30,0:30:99\t0/1:15,15:30:99\n\
+             chrX\t7100\t.\tA\tG\t50\tPASS\tBCSQ=missense|GH\tGT:AD:DP:GQ\t0:30,0:30:99\t0/1:15,15:30:99\t0:30,0:30:99\t0/1:15,15:30:99\n"
+        ),
+    )
+    .unwrap();
+    let vcf_str = vcf.to_str().unwrap().to_string();
+    let out = tmp.join("ch.vcf");
+    let out_str = out.to_str().unwrap().to_string();
+    let (code, _, stderr, _) = run("compound-hets", &["-v", &vcf_str, "-p", "tests/data/ploidy.ped", "-o", &out_str], false);
+    assert_eq!(code, 0, "{stderr}");
+    let got = infos(&fs::read_to_string(&out).unwrap());
+    let paired: Vec<u32> = got.iter().filter(|(_, i)| i.contains_key("slivar_comphet")).map(|(p, _)| *p).collect();
+    assert_eq!(paired, vec![7000, 7100]);
+
+    let (code, _, stderr, flagged) = run("expr", &["-v", &vcf_str, "-p", "tests/data/ploidy.ped", "--js", "js/slivar-functions.js", "--trio", "chs:comphet_side(kid, mom, dad)"], true);
+    assert_eq!(code, 0, "{stderr}");
+    let chs: Vec<u32> = infos(&flagged).iter().filter(|(_, i)| i.contains_key("chs")).map(|(p, _)| *p).collect();
+    assert_eq!(chs, vec![5100, 7000, 7100], "comphet_side: 5000 is not a side, 5100 (from mom) is");
     let _ = fs::remove_dir_all(&tmp);
 }

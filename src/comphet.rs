@@ -45,8 +45,11 @@ struct Kid {
 
 /// Genotype classes of one record: `kid` is the class (0 hom-ref, 1 het,
 /// 2 hom-alt, -1 unknown; a hemizygous alternate is 2), `parent` the same
-/// except that a hemizygous alternate is 1, since a parent with one X
-/// transmits one allele. A kid is read from `kid`, a parent from `parent`.
+/// except that a hemizygous alternate at a biallelic site is 1, since a
+/// parent with one X transmits one allele. A kid is read from `kid`, a
+/// parent from `parent`. At a multiallelic site the haploid call may be to
+/// another ALT than the kid's, so it keeps class 2 (rejected), as a diploid
+/// `0/2` is.
 #[derive(Clone)]
 struct Classes {
     kid: Vec<i8>,
@@ -55,7 +58,8 @@ struct Classes {
 
 fn record_classes(rec: &Record, buffer: &mut FormatBuffer) -> Classes {
     let gts = record_genotypes(rec, buffer);
-    Classes { kid: gts.iter().map(|g| g.alts).collect(), parent: gts.iter().map(|g| if g.hemi() && g.alts == 2 { 1 } else { g.alts }).collect() }
+    let biallelic = rec.allele_count() == 2;
+    Classes { kid: gts.iter().map(|g| g.alts).collect(), parent: gts.iter().map(|g| if biallelic && g.hemi() && g.alts == 2 { 1 } else { g.alts }).collect() }
 }
 
 /// The kid is het at site `a` and at least one parent is het there.
@@ -456,6 +460,12 @@ mod tests {
         // A hemizygous kid (class 2) is never compound-het, whatever the parents.
         let hemi_kid = Classes { kid: vec![2, 0, 1], parent: vec![1, 0, 1] };
         assert!(!is_compound_het(&kid, &hemi_kid, &b, false).unwrap());
+        // De novo branch: one site from the hemizygous father, the other de novo.
+        let dn = diploid(&[1, 0, 0]);
+        assert!(is_compound_het(&kid, &a, &dn, false).unwrap());
+        assert!(is_compound_het(&kid, &dn, &a, false).unwrap());
+        // Both sites on the father's X: cis, not a pair.
+        assert!(!is_compound_het(&kid, &a, &a, false).unwrap());
     }
 
     #[test]
