@@ -3,7 +3,7 @@
 ## Unreleased
 
 - `compound-hets` and the shipped `comphet_side` read a hemizygous parent
-  at a biallelic site as transmitting one allele, so a daughter het from
+  carrying the first ALT as transmitting one allele, so a daughter het from
   her hemizygous father at one site and from her mother at another is a
   compound heterozygote. A diploid `1/1` parent keeps upstream's rejection.
 - `expr` reports once per run, on stderr, a pedigree female with a called

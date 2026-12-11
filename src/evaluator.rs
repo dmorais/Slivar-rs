@@ -125,6 +125,9 @@ pub struct SampleGt {
     pub alts: i8,
     /// Number of alleles in the call, `.` counting: 1 for a haploid call, 2 for a diploid one.
     pub ploidy: u8,
+    /// The first allele of the call (0 REF, 1 first ALT, ...; -1 missing):
+    /// which ALT a hemizygous call carries, since `alts` is 2 for any of them.
+    pub first: i32,
 }
 
 impl SampleGt {
@@ -165,7 +168,7 @@ fn sample_gt(g: &[i32]) -> SampleGt {
         // A haploid alternate, whichever ALT it is: hom-alt class.
         alts = 2;
     }
-    SampleGt { alts, ploidy: alleles.len().min(u8::MAX as usize) as u8 }
+    SampleGt { alts, ploidy: alleles.len().min(u8::MAX as usize) as u8, first: alleles.first().copied().unwrap_or(-1) }
 }
 
 /// Number of alternate alleles in a genotype, following hts-nim's `alts`
@@ -443,7 +446,7 @@ impl VariantHost<'_> {
         let rel = &shared.relatives[i];
         let has_gt = !self.pv.alts.is_empty();
         let alt = self.pv.alts.get(i).copied().unwrap_or(-1);
-        let gt = SampleGt { alts: alt, ploidy: self.pv.ploidy.get(i).copied().unwrap_or(0) };
+        let gt = SampleGt { alts: alt, ploidy: self.pv.ploidy.get(i).copied().unwrap_or(0), first: -1 };
         Ok(Some(match name {
             "affected" => Value::Bool(s.affected),
             "phenotype" => Value::str(&s.phenotype),
@@ -1167,35 +1170,43 @@ mod tests {
         assert_eq!(genotype_alts(&[0, 1, 1]), 2);
     }
 
+    fn ap(g: SampleGt) -> (i8, u8) {
+        (g.alts, g.ploidy)
+    }
+
     #[test]
     fn haploid_calls_keep_their_own_ploidy() {
         let hemi_alt = sample_gt(&[1, GT_PAD]); // `1` next to a diploid sample
-        assert_eq!(hemi_alt, SampleGt { alts: 2, ploidy: 1 });
+        assert_eq!(ap(hemi_alt), (2, 1));
         assert!(hemi_alt.hemi() && hemi_alt.hom_alt() && !hemi_alt.het() && !hemi_alt.unknown());
         assert_eq!(hemi_alt.alt_alleles(), 1);
-        assert_eq!(sample_gt(&[2]), SampleGt { alts: 2, ploidy: 1 }, "haploid call to the second ALT");
+        assert_eq!(ap(sample_gt(&[2])), (2, 1), "haploid call to the second ALT");
+        assert_eq!(sample_gt(&[2]).first, 2);
+        assert_eq!(hemi_alt.first, 1);
+        assert_eq!(sample_gt(&[-1]).first, -1);
+        assert_eq!(sample_gt(&[0, 1]).first, 0);
 
         let hemi_ref = sample_gt(&[0]); // every sample of the record haploid
-        assert_eq!(hemi_ref, SampleGt { alts: 0, ploidy: 1 });
+        assert_eq!(ap(hemi_ref), (0, 1));
         assert!(hemi_ref.hemi() && hemi_ref.hom_ref() && !hemi_ref.hom_alt());
 
         let missing = sample_gt(&[-1, GT_PAD]); // `.`
-        assert_eq!(missing, SampleGt { alts: -1, ploidy: 1 });
+        assert_eq!(ap(missing), (-1, 1));
         assert!(missing.unknown() && !missing.hemi());
         assert_eq!(missing.alt_alleles(), 0);
 
         let het = sample_gt(&[0, 1]);
-        assert_eq!(het, SampleGt { alts: 1, ploidy: 2 });
+        assert_eq!(ap(het), (1, 2));
         assert!(het.het() && !het.hemi() && !het.hom_alt());
         assert!(sample_gt(&[1, 1]).hom_alt() && !sample_gt(&[1, 1]).hemi());
         assert_eq!(sample_gt(&[1, 1]).alt_alleles(), 2);
         assert_eq!(sample_gt(&[0, 2]).alt_alleles(), 2, "upstream counts the allele index");
-        assert_eq!(sample_gt(&[-1, -1]), SampleGt { alts: -1, ploidy: 2 });
-        assert_eq!(sample_gt(&[0, 1, GT_PAD]), SampleGt { alts: 1, ploidy: 2 }); // diploid in a triploid record
-        assert_eq!(sample_gt(&[1, 1, 1]), SampleGt { alts: 3, ploidy: 3 });
+        assert_eq!(ap(sample_gt(&[-1, -1])), (-1, 2));
+        assert_eq!(ap(sample_gt(&[0, 1, GT_PAD])), (1, 2)); // diploid in a triploid record
+        assert_eq!(ap(sample_gt(&[1, 1, 1])), (3, 3));
         assert!(sample_gt(&[1, 1, 1]).unknown());
         assert!(sample_gt(&[0, 1, 1]).hom_alt(), "as upstream: the sum is 2");
-        assert_eq!(sample_gt(&[GT_PAD, GT_PAD]), SampleGt { alts: -1, ploidy: 0 });
+        assert_eq!(ap(sample_gt(&[GT_PAD, GT_PAD])), (-1, 0));
     }
 
     #[test]

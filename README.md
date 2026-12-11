@@ -272,8 +272,9 @@ hemizygous on X", combine it with the pedigree sex and the chromosome:
     sample.sex == 'male' && (variant.CHROM == 'chrX' || variant.CHROM == 'X') && sample.hemi
 
 or in Python `sample.sex == 'male' and variant.CHROM in ('chrX', 'X') and
-sample.hemi`. With `sample.ploidy == 2` in place of `sample.hemi`, the same
-line finds a male called diploid on X by a sex-blind caller. `expr` reports
+sample.hemi`. With `sample.ploidy == 2 && !sample.unknown` in place of
+`sample.hemi`, the same line finds a male called diploid on X by a
+sex-blind caller. `expr` reports
 once per run, on stderr, a pedigree female with a called haploid genotype
 on X.
 

@@ -413,7 +413,8 @@ fn female_haploid_x_call_warns_once() {
 
 /// At a multiallelic site a father's haploid `2` is a call to another ALT
 /// than the daughter's `0/1`: it is not a transmitting side, in
-/// `compound-hets` and in `comphet_side`.
+/// `compound-hets` and in `comphet_side`; a father's haploid `1` at such a
+/// site is (gene GI).
 #[test]
 fn hemizygous_father_at_a_multiallelic_site_does_not_transmit() {
     let tmp = std::env::temp_dir().join(format!("slivar-rs-ploidy-multi-{}", std::process::id()));
@@ -421,15 +422,20 @@ fn hemizygous_father_at_a_multiallelic_site_does_not_transmit() {
     let vcf = tmp.join("m.vcf");
     let header = fs::read_to_string(repo().join("tests/data/ploidy.vcf")).unwrap();
     let header: String = header.lines().filter(|l| l.starts_with('#')).map(|l| format!("{l}\n")).collect();
-    // GX: 5000 dad `2` (ALT T), daughter 0/1 (ALT G); 5100 dad `0`, mom 0/1, daughter 0/1.
-    // GH: the same with dad `1` at 7000: a pair.
+    // GX: 5000 dad `2` (ALT T; AD gives him AB 1.0 on G so hq1 passes and only
+    // the allele check can reject him), daughter 0/1 (ALT G); 5100 dad `0`,
+    // mom 0/1, daughter 0/1.
+    // GH: the same at a biallelic site with dad `1` at 7000: a pair.
+    // GI: dad `1` at a multiallelic site (8000): still the first ALT, a pair.
     fs::write(
         &vcf,
         format!(
-            "{header}chrX\t5000\t.\tA\tG,T\t50\tPASS\tBCSQ=missense|GX\tGT:AD:DP:GQ\t2:0,0,30:30:99\t0/0:30,0,0:30:99\t0:30,0,0:30:99\t0/1:15,15,0:30:99\n\
+            "{header}chrX\t5000\t.\tA\tG,T\t50\tPASS\tBCSQ=missense|GX\tGT:AD:DP:GQ\t2:0,10,30:40:99\t0/0:30,0,0:30:99\t0:30,0,0:30:99\t0/1:15,15,0:30:99\n\
              chrX\t5100\t.\tA\tG\t50\tPASS\tBCSQ=missense|GX\tGT:AD:DP:GQ\t0:30,0:30:99\t0/1:15,15:30:99\t0:30,0:30:99\t0/1:15,15:30:99\n\
              chrX\t7000\t.\tA\tG\t50\tPASS\tBCSQ=missense|GH\tGT:AD:DP:GQ\t1:0,30:30:99\t0/0:30,0:30:99\t0:30,0:30:99\t0/1:15,15:30:99\n\
-             chrX\t7100\t.\tA\tG\t50\tPASS\tBCSQ=missense|GH\tGT:AD:DP:GQ\t0:30,0:30:99\t0/1:15,15:30:99\t0:30,0:30:99\t0/1:15,15:30:99\n"
+             chrX\t7100\t.\tA\tG\t50\tPASS\tBCSQ=missense|GH\tGT:AD:DP:GQ\t0:30,0:30:99\t0/1:15,15:30:99\t0:30,0:30:99\t0/1:15,15:30:99\n\
+             chrX\t8000\t.\tA\tG,T\t50\tPASS\tBCSQ=missense|GI\tGT:AD:DP:GQ\t1:0,30,0:30:99\t0/0:30,0,0:30:99\t0:30,0,0:30:99\t0/1:15,15,0:30:99\n\
+             chrX\t8100\t.\tA\tG\t50\tPASS\tBCSQ=missense|GI\tGT:AD:DP:GQ\t0:30,0:30:99\t0/1:15,15:30:99\t0:30,0:30:99\t0/1:15,15:30:99\n"
         ),
     )
     .unwrap();
@@ -440,11 +446,11 @@ fn hemizygous_father_at_a_multiallelic_site_does_not_transmit() {
     assert_eq!(code, 0, "{stderr}");
     let got = infos(&fs::read_to_string(&out).unwrap());
     let paired: Vec<u32> = got.iter().filter(|(_, i)| i.contains_key("slivar_comphet")).map(|(p, _)| *p).collect();
-    assert_eq!(paired, vec![7000, 7100]);
+    assert_eq!(paired, vec![7000, 7100, 8000, 8100]);
 
     let (code, _, stderr, flagged) = run("expr", &["-v", &vcf_str, "-p", "tests/data/ploidy.ped", "--js", "js/slivar-functions.js", "--trio", "chs:comphet_side(kid, mom, dad)"], true);
     assert_eq!(code, 0, "{stderr}");
     let chs: Vec<u32> = infos(&flagged).iter().filter(|(_, i)| i.contains_key("chs")).map(|(p, _)| *p).collect();
-    assert_eq!(chs, vec![5100, 7000, 7100], "comphet_side: 5000 is not a side, 5100 (from mom) is");
+    assert_eq!(chs, vec![5100, 7000, 7100, 8000, 8100], "comphet_side: 5000 is not a side, 5100 (from mom) is");
     let _ = fs::remove_dir_all(&tmp);
 }

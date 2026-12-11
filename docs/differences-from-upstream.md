@@ -36,9 +36,8 @@ Python has no upstream counterpart; how it differs from CPython is in
 
   `alts` is upstream's genotype class (0 hom-ref, 1 het, 2 hom-alt, -1
   unknown), so a hemizygous alternate is 2: the value it has after
-  `+fixploidy -f 2`, and the value expressions such as `dad.alts != 2`
-  (`uniparent_disomy`'s `kid.alts == 2`) rely on. Two
-  attributes are new: `sample.hemi` (the call has one allele and it is
+  `+fixploidy -f 2`, and the value expressions such as `kid.alts == 2`
+  (`uniparent_disomy`) rely on. Two attributes are new: `sample.hemi` (the call has one allele and it is
   called) and `sample.ploidy` (the number of alleles in the call, `./.`
   counting 2). Both come from the GT alone: a female with a haploid X call
   is `hemi`, a male with a diploid X call is not, and haploid MT calls are
@@ -76,7 +75,8 @@ Python has no upstream counterpart; how it differs from CPython is in
   `compound-hets` and in the shipped `comphet_side`. Upstream after
   `+fixploidy -f 2` never pairs it, because the father reads as `1/1`; a
   diploid `1/1` parent keeps that rejection here too, and so does a haploid
-  call at a multiallelic site (it may be to another ALT than the kid's).
+  call to another ALT than the first (`2`), which a kid of class 1 cannot
+  carry.
   The pedigree sex of the kid is not consulted: a son called diploid on X
   next to a hemizygous father (an inconsistent call set) can be paired
   through him. `expr` warns once per run when a pedigree female has a
