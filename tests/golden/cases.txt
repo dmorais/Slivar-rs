@@ -34,11 +34,7 @@ two_families|--pass-only -v tests/data/ashk-trio.vcf.gz --ped tests/data/two-fam
 rv_ad_missing|-v tests/data/review/admiss.vcf --ped tests/data/review/base.ped --sample-expr "ab_het:sample.het && sample.AB > 0.2 && sample.AB < 0.8" --sample-expr "ab0:sample.AB == 0" --sample-expr "ab1:sample.AB == 1" --sample-expr "alt9:sample.AD[1] == 9" --trio "denovo:kid.het && kid.AB > 0.2 && mom.hom_ref && mom.AB < 0.02 && (dad.unknown || dad.hom_ref)"
 # (no AB expression here: base.vcf has records without AD, where upstream serves the previous record's AB; see docs/differences-from-upstream.md)
 rv_first_sample_missing|-v tests/data/review/base.vcf --ped tests/data/review/base.ped --sample-expr "gq:sample.GQ >= 20" --sample-expr "dp:sample.DP > 5"
-# H2: haploid and bare '.' genotypes
-rv_ploidy_trio|-v tests/data/review/ploidy.vcf --ped tests/data/review/base.ped --trio "dn:kid.het && dad.hom_ref" --trio "x:kid.hom_alt || kid.alts==1"
-rv_ploidy_sample|-v tests/data/review/ploidy.vcf --ped tests/data/review/base.ped --sample-expr "het:sample.het" --sample-expr "homalt:sample.hom_alt" --sample-expr "unk:sample.unknown" --sample-expr "gt0:sample.GT[0] == 1" --sample-expr "gtlen:sample.GT.length == 2" --sample-expr "pad:sample.GT[1] < -1000"
-rv_ploidy_counts|-v tests/data/review/ploidy.vcf --info "variant.num_het == 2"
-rv_ploidy_callrate|-v tests/data/review/ploidy.vcf --info "variant.call_rate == 1"
+# H2: haploid and bare "." genotypes: tests/ploidy.rs (slivar-rs differs from upstream on purpose)
 # H3: INFO fields declared Number=A are arrays even with one value
 rv_info_ac_index|-v tests/data/ashk-trio.vcf.gz --info "INFO.AC[0] == 1"
 rv_info_af_index|-v tests/data/ashk-trio.vcf.gz --info "INFO.AF[0] < 0.2"

@@ -1,0 +1,5 @@
+#family_id	sample_id	paternal_id	maternal_id	sex	phenotype
+fam	dad	0	0	1	1
+fam	mom	0	0	2	1
+fam	son	dad	mom	1	2
+fam	daughter	dad	mom	2	1

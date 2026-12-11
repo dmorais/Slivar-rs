@@ -1,7 +1,7 @@
 //! `tsv`: turn a filtered VCF into a tab-separated table, one row per
 //! (variant, sample, inheritance mode).
 
-use crate::evaluator::{info_string, record_alts};
+use crate::evaluator::{info_string, record_gt_class};
 use crate::impact::{self, GeneFields, ImpactOrder};
 use crate::numfmt::{c_g, nim_float};
 use crate::ped::{self, Sample};
@@ -265,7 +265,7 @@ pub fn run(args: &TsvArgs) -> Result<()> {
         for field in &args.sample_field {
             let Some(listed) = info_string(&rec, field) else { continue };
             if decoded.is_none() {
-                let alts = record_alts(&rec, &mut buffer);
+                let alts = record_gt_class(&rec, &mut buffer);
                 let n = samples.len();
                 let ad = buffer.integers(&rec, "AD").map(|v| sample_depths(&v, n)).unwrap_or_default();
                 let gq = match types_gq(&mut buffer, &rec) {

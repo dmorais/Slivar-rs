@@ -123,7 +123,7 @@ Limits:
   exception. A reserve lets the script reach its next check, so the process
   can briefly hold about 1.25 times the limit plus 8 MiB; a `catch` or
   `finally` block may run in that time, but nothing it computes is written.
-- The JavaScript stack is limited to 8 MiB. Too deep a recursion is an
+- The JavaScript stack is limited to 16 MiB. Too deep a recursion is an
   ordinary per-variant error.
 - Nothing interrupts `while (true) {}`, nor a promise callback that keeps
   scheduling itself; the same holds for upstream and the native engine.

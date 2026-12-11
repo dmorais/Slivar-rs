@@ -27,9 +27,6 @@ py_fn_region|fn_region|--expr-lang py --pass-only -v tests/data/ashk-trio.vcf.gz
 py_subset_duo|subset_duo|--expr-lang py --pass-only -v tests/data/ashk-trio.vcf.gz --ped tests/data/duo-missing-dad.ped --sample-expr "hasmom:'mom' in sample" --sample-expr "haskids:'kids' in sample" --sample-expr "het:sample.het and 0.2 < sample.AB < 0.8" --trio "t:kid.het"
 py_info_missing_field|info_missing_field|--expr-lang py --info "INFO.NOT_A_FIELD > 1" -v tests/data/bug.vcf
 py_rv_first_sample_missing|rv_first_sample_missing|--expr-lang py -v tests/data/review/base.vcf --ped tests/data/review/base.ped --sample-expr "gq:sample.GQ >= 20" --sample-expr "dp:sample.DP > 5"
-py_rv_ploidy_trio|rv_ploidy_trio|--expr-lang py -v tests/data/review/ploidy.vcf --ped tests/data/review/base.ped --trio "dn:kid.het and dad.hom_ref" --trio "x:kid.hom_alt or kid.alts==1"
-py_rv_ploidy_sample|rv_ploidy_sample|--expr-lang py -v tests/data/review/ploidy.vcf --ped tests/data/review/base.ped --sample-expr "het:sample.het" --sample-expr "homalt:sample.hom_alt" --sample-expr "unk:sample.unknown" --sample-expr "gt0:sample.GT[0] == 1" --sample-expr "gtlen:len(sample.GT) == 2" --sample-expr "pad:sample.GT[1] < -1000"
-py_rv_ploidy_counts|rv_ploidy_counts|--expr-lang py -v tests/data/review/ploidy.vcf --info "variant.num_het == 2"
 py_rv_info_ac_index|rv_info_ac_index|--expr-lang py -v tests/data/ashk-trio.vcf.gz --info "INFO.AC[0] == 1"
 py_rv_info_af_index|rv_info_af_index|--expr-lang py -v tests/data/ashk-trio.vcf.gz --info "INFO.AF[0] < 0.2"
 py_rv_info_af_negative_index|rv_info_af_index|--expr-lang py -v tests/data/ashk-trio.vcf.gz --info "INFO.AF[-1] < 0.2 or len(INFO.AF) > 1 and INFO.AF[0] < 0.2"
@@ -54,3 +51,5 @@ py_rv3_non_strict@SLIVAR_NO_ATTRIBUTE_CHECKING=1|rv3_non_strict|--expr-lang py -
 py_rv3_strict_same_expr|rv3_strict_same_expr|--expr-lang py -v tests/data/review/base2.vcf --ped tests/data/review/base.ped --trio "m:kid.NOPE is None and kid.het"
 py_error_repeated_name|error_repeated_name|--expr-lang py -v tests/data/ashk-trio.vcf.gz --sample-expr "high_depth:sample.DP > 800" --trio "high_depth:kid.DP > 800" --ped tests/data/ashk-trio.ped
 py_rv_array_any|rv_info_ac_index|--expr-lang py -v tests/data/ashk-trio.vcf.gz --info "any(c == 1 for c in INFO.AC[:1]) and [c for c in INFO.AC][0] == 1"
+py_two_families|two_families|--expr-lang py --pass-only -v tests/data/ashk-trio.vcf.gz --ped tests/data/two-families.ped --info "variant.call_rate == 1 and variant.aaf > 0.4 and variant.QUAL > 500 and not variant.is_multiallelic and len(variant.REF) == 1" --family-expr "allhet:all(s.het and s.GQ >= 99 for s in fam)" --family-expr "anyhom:any(s.hom_alt for s in fam)"
+py_rv_dup_ped_row|rv_dup_ped_row|--expr-lang py -v tests/data/review/base2.vcf --ped tests/data/review/dup.ped --trio "dn:kid.het and dad.hom_ref and mom.hom_ref" --trio "momhom:mom.hom_alt" --sample-expr "het:sample.het"
