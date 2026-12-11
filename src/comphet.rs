@@ -1,7 +1,7 @@
 //! `compound-hets`: find pairs of heterozygous variants in the same gene
 //! that sit on different parental chromosomes, from a pre-filtered VCF.
 
-use crate::evaluator::{detect_gene_fields_among, info_string, record_gt_class};
+use crate::evaluator::{detect_gene_fields_among, info_string, record_genotypes};
 use crate::impact::GeneFields;
 use crate::ped::{self, Sample};
 use crate::vcfio::{FormatBuffer, VcfReader, VcfWriter};
@@ -43,24 +43,43 @@ struct Kid {
     mom: Option<usize>,
 }
 
+/// Genotype classes of one record: `kid` is the class (0 hom-ref, 1 het,
+/// 2 hom-alt, -1 unknown; a hemizygous alternate is 2), `parent` the same
+/// except that a hemizygous call to the first ALT is 1, since a parent with
+/// one X transmits one allele and a kid of class 1 carries the first ALT. A
+/// haploid `2` is another ALT: it keeps class 2 (rejected), as a diploid
+/// `0/2` is. A kid is read from `kid`, a parent from `parent`.
+#[derive(Clone)]
+struct Classes {
+    kid: Vec<i8>,
+    parent: Vec<i8>,
+}
+
+fn record_classes(rec: &Record, buffer: &mut FormatBuffer) -> Classes {
+    let gts = record_genotypes(rec, buffer);
+    Classes { kid: gts.iter().map(|g| g.alts).collect(), parent: gts.iter().map(|g| if g.hemi() && g.first == 1 { 1 } else { g.alts }).collect() }
+}
+
 /// The kid is het at site `a` and at least one parent is het there.
-fn inherited(kid: usize, dad: usize, mom: usize, a: &[i8]) -> bool {
-    a[kid] == 1 && (a[mom] == 1 || a[dad] == 1)
+fn inherited(kid: usize, dad: usize, mom: usize, a: &Classes) -> bool {
+    a.kid[kid] == 1 && (a.parent[mom] == 1 || a.parent[dad] == 1)
 }
 
 /// The kid is het at site `a` and both parents are hom-ref there.
-fn denovo(kid: usize, dad: usize, mom: usize, a: &[i8]) -> bool {
-    a[kid] == 1 && a[mom] == 0 && a[dad] == 0
+fn denovo(kid: usize, dad: usize, mom: usize, a: &Classes) -> bool {
+    a.kid[kid] == 1 && a.parent[mom] == 0 && a.parent[dad] == 0
 }
 
-/// Is the kid a compound heterozygote for sites `a` and `b` (alternate allele
-/// counts per sample)? Either each parent transmits one of the two variants,
-/// or one is transmitted and the other is de novo. Err when both parents are
-/// required but one is missing from the VCF.
-fn is_compound_het(kid: &Kid, a: &[i8], b: &[i8], allow_non_trios: bool) -> Result<bool> {
-    if a[kid.i] != 1 || b[kid.i] != 1 {
+/// Is the kid a compound heterozygote for sites `a` and `b`? Either each
+/// parent transmits one of the two variants, or one is transmitted and the
+/// other is de novo. Err when both parents are required but one is missing
+/// from the VCF.
+fn is_compound_het(kid: &Kid, a: &Classes, b: &Classes, allow_non_trios: bool) -> Result<bool> {
+    if a.kid[kid.i] != 1 || b.kid[kid.i] != 1 {
         return Ok(false);
     }
+    let (ka, kb) = (a, b);
+    let (a, b) = (&a.parent, &b.parent);
     if allow_non_trios {
         match (kid.dad, kid.mom) {
             (None, None) => return Ok(true),
@@ -80,7 +99,7 @@ fn is_compound_het(kid: &Kid, a: &[i8], b: &[i8], allow_non_trios: bool) -> Resu
     // Sums wrap as upstream's 8-bit arithmetic does (allele indices can be large).
     let sum = |x: i8, y: i8| x.wrapping_add(y);
     if sum(sum(a[dad], a[mom]), sum(b[dad], b[mom])) == 1 {
-        return Ok((denovo(kid.i, dad, mom, a) && inherited(kid.i, dad, mom, b)) || (denovo(kid.i, dad, mom, b) && inherited(kid.i, dad, mom, a)));
+        return Ok((denovo(kid.i, dad, mom, ka) && inherited(kid.i, dad, mom, kb)) || (denovo(kid.i, dad, mom, kb) && inherited(kid.i, dad, mom, ka)));
     }
     if sum(a[dad], a[mom]) != 1 || sum(b[dad], b[mom]) != 1 {
         return Ok(false);
@@ -201,15 +220,15 @@ impl Caller<'_> {
             }
             let keys: Vec<String> = variants.iter().map(|&v| variant_key(&records[v])).collect::<Result<_>>()?;
             let samples: Vec<HashSet<String>> = variants.iter().map(|&v| listed_samples(&records[v], self.sample_fields)).collect();
-            let mut alts: Vec<Option<Vec<i8>>> = vec![None; variants.len()];
-            alts[0] = Some(record_gt_class(&records[variants[0]], &mut self.buffer));
+            let mut alts: Vec<Option<Classes>> = vec![None; variants.len()];
+            alts[0] = Some(record_classes(&records[variants[0]], &mut self.buffer));
 
             for ai in 1..variants.len() {
                 if filtering && samples[ai].is_empty() {
                     continue;
                 }
-                let a = record_gt_class(&records[variants[ai]], &mut self.buffer);
-                if a.is_empty() {
+                let a = record_classes(&records[variants[ai]], &mut self.buffer);
+                if a.kid.is_empty() {
                     // No GT in this record: it cannot be part of a pair.
                     eprintln!("[slivar compound-het] warning: {} has no genotypes; skipping it", keys[ai]);
                     continue;
@@ -219,7 +238,7 @@ impl Caller<'_> {
                     if filtering && !samples[ai].contains(&kid.id) {
                         continue;
                     }
-                    let Some(&kid_alts) = a.get(kid.i) else {
+                    let Some(&kid_alts) = a.kid.get(kid.i) else {
                         bail!("variant {} has no genotype for sample {}", keys[ai], kid.id);
                     };
                     if kid_alts != 1 {
@@ -229,7 +248,7 @@ impl Caller<'_> {
                         // A parent named in the pedigree but absent from the VCF counts
                         // as 0 here, as upstream does; the run stops only if this kid is
                         // het at both variants of a pair (see is_compound_het).
-                        let of = |parent: Option<usize>| parent.map_or(0, |i| a[i]);
+                        let of = |parent: Option<usize>| parent.map_or(0, |i| a.parent[i]);
                         let parent_alleles = of(kid.mom).wrapping_add(of(kid.dad));
                         if parent_alleles != 0 && parent_alleles != 1 {
                             continue;
@@ -241,7 +260,7 @@ impl Caller<'_> {
                         }
                         // A variant skipped above (no listed samples) has no cached genotypes.
                         let Some(b) = alts[bi].as_ref() else { continue };
-                        if b.is_empty() || !is_compound_het(kid, &a, b, self.allow_non_trios)? {
+                        if b.kid.is_empty() || !is_compound_het(kid, &a, b, self.allow_non_trios)? {
                             continue;
                         }
                         for (x, key) in [(variants[ai], &keys[ai]), (variants[bi], &keys[bi])] {
@@ -386,8 +405,13 @@ mod tests {
         Kid { id: "kid".into(), i: 0, dad: Some(1), mom: Some(2) }
     }
 
+    /// Diploid calls: the kid and parent views are the same.
+    fn diploid(c: &[i8]) -> Classes {
+        Classes { kid: c.to_vec(), parent: c.to_vec() }
+    }
+
     fn check(kid: &Kid, a: &[i8], b: &[i8], allow: bool) -> bool {
-        is_compound_het(kid, a, b, allow).unwrap()
+        is_compound_het(kid, &diploid(a), &diploid(b), allow).unwrap()
     }
 
     // The first four tests are upstream's unit tests for this function.
@@ -418,7 +442,28 @@ mod tests {
     #[test]
     fn parents_not_in_the_vcf_need_allow_non_trios() {
         let kid = Kid { id: "kid".into(), i: 0, dad: None, mom: None };
-        assert!(is_compound_het(&kid, &[1], &[1], false).is_err());
+        assert!(is_compound_het(&kid, &diploid(&[1]), &diploid(&[1]), false).is_err());
+    }
+
+    #[test]
+    fn hemizygous_father_transmits_one_allele() {
+        // Site a: dad `1` on X (kid view 2, parent view 1), mom 0/0, daughter 0/1.
+        // Site b: dad `0`, mom 0/1, daughter 0/1. One variant from each parent.
+        let kid = trio();
+        let a = Classes { kid: vec![1, 2, 0], parent: vec![1, 1, 0] };
+        let b = diploid(&[1, 0, 1]);
+        assert!(is_compound_het(&kid, &a, &b, false).unwrap());
+        // A diploid 1/1 father keeps upstream's rejection.
+        assert!(!is_compound_het(&kid, &diploid(&[1, 2, 0]), &b, false).unwrap());
+        // A hemizygous kid (class 2) is never compound-het, whatever the parents.
+        let hemi_kid = Classes { kid: vec![2, 0, 1], parent: vec![1, 0, 1] };
+        assert!(!is_compound_het(&kid, &hemi_kid, &b, false).unwrap());
+        // De novo branch: one site from the hemizygous father, the other de novo.
+        let dn = diploid(&[1, 0, 0]);
+        assert!(is_compound_het(&kid, &a, &dn, false).unwrap());
+        assert!(is_compound_het(&kid, &dn, &a, false).unwrap());
+        // Both sites on the father's X: cis, not a pair.
+        assert!(!is_compound_het(&kid, &a, &a, false).unwrap());
     }
 
     #[test]

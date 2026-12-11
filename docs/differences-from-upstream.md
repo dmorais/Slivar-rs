@@ -36,9 +36,8 @@ Python has no upstream counterpart; how it differs from CPython is in
 
   `alts` is upstream's genotype class (0 hom-ref, 1 het, 2 hom-alt, -1
   unknown), so a hemizygous alternate is 2: the value it has after
-  `+fixploidy -f 2`, and the value expressions such as `dad.alts != 2`
-  (`comphet_side`) and `kid.alts == 2` (`uniparent_disomy`) rely on. Two
-  attributes are new: `sample.hemi` (the call has one allele and it is
+  `+fixploidy -f 2`, and the value expressions such as `kid.alts == 2`
+  (`uniparent_disomy`) rely on. Two attributes are new: `sample.hemi` (the call has one allele and it is
   called) and `sample.ploidy` (the number of alleles in the call, `./.`
   counting 2). Both come from the GT alone: a female with a haploid X call
   is `hemi`, a male with a diploid X call is not, and haploid MT calls are
@@ -47,11 +46,14 @@ Python has no upstream counterpart; how it differs from CPython is in
   without the padding upstream shows as -2147483647 (so a diploid call in
   a record that also has a triploid one has 2 entries, not 3).
 
-  Every shipped function (`x_recessive`, `comphet_side`,
-  `uniparent_disomy`, `segregating_recessive`, ...) gives the same answer
-  on a sex-aware VCF and on the sex-blind VCF of the same site
-  (tests/ploidy.rs checks them): a hemizygous alternate passes `hq1`
-  through the `hom_alt` branch (AB above 0.98), not the `het` band.
+  The shipped functions (`x_recessive`, `uniparent_disomy`,
+  `segregating_recessive`, ...) give the same answer on a sex-aware VCF and
+  on the sex-blind VCF of the same site (tests/ploidy.rs checks them): a
+  hemizygous alternate passes `hq1` through the `hom_alt` branch (AB above
+  0.98), not the `het` band. The one exception is `comphet_side` (through
+  `solo_ch_het_side`): a hemizygous parent carrying the first alternate is
+  a transmitting side, a diploid `1/1` parent is not, as in upstream; see
+  below.
 
   `variant.aaf` is alternate alleles over alleles, summed over the samples
   of class 0, 1 or 2: 3 of 6 for `0`, `0/1`, `1`, `0/1`. A call's alternates
@@ -67,8 +69,19 @@ Python has no upstream counterpart; how it differs from CPython is in
 
   `tsv` and `compound-hets` use the same classes, so the genotype column
   prints 2 for a hemizygous alternate and a hemizygous kid is never a
-  compound heterozygote; as in upstream, a kid het at a site where a parent
-  is hom-alt (a daughter of a hemizygous father) is not paired either.
+  compound heterozygote. A hemizygous parent carrying the first ALT is read
+  as transmitting one allele: a daughter het at one site from her hemizygous
+  father and het at another from her mother is a compound heterozygote, in
+  `compound-hets` and in the shipped `comphet_side`. Upstream after
+  `+fixploidy -f 2` never pairs it, because the father reads as `1/1`; a
+  diploid `1/1` parent keeps that rejection here too, and so does a haploid
+  call to another ALT than the first (`2`), which a kid of class 1 cannot
+  carry.
+  The pedigree sex of the kid is not consulted: a son called diploid on X
+  next to a hemizygous father (an inconsistent call set) can be paired
+  through him. `expr` warns once per run when a pedigree female has a
+  called (not `.`) haploid genotype on chrX or X; Y and MT are haploid for
+  everyone and never warn.
   `duo-del` and `ddc` keep upstream's reading, padding included, so their
   results are those of upstream and of slivar-rs 0.1.0: a haploid call next
   to diploid ones is unknown there; a haploid `1` is het when the record has

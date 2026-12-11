@@ -2,7 +2,14 @@
 
 ## Unreleased
 
-Nothing yet.
+- `compound-hets` and the shipped `comphet_side` read a hemizygous parent
+  carrying the first ALT as transmitting one allele, so a daughter het from
+  her hemizygous father at one site and from her mother at another is a
+  compound heterozygote. A diploid `1/1` parent keeps upstream's rejection.
+- `expr` reports once per run, on stderr, a pedigree female with a called
+  haploid genotype on X.
+- README: how to combine `sample.hemi` with the pedigree sex and the
+  chromosome.
 
 ## 0.2.0 (2026-12-11)
 
