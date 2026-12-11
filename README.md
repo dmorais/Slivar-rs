@@ -263,6 +263,16 @@ variant does not pass. Test for it first when it can be absent:
 `'AF' in INFO and INFO.AF[0] < 0.01`. An expression passes only when its
 value is `true`.
 
+`sample.hemi` says only that the call has one allele. For "a male,
+hemizygous on X", combine it with the pedigree sex and the chromosome:
+
+    sample.sex == 'male' && (variant.CHROM == 'chrX' || variant.CHROM == 'X') && sample.hemi
+
+or in Python `sample.sex == 'male' and variant.CHROM in ('chrX', 'X') and
+sample.hemi`. With `!sample.hemi` the same line finds a male called diploid
+on X by a sex-blind caller. A female with a haploid call on X is reported
+once per run on stderr.
+
 ## Documentation
 
 - [JavaScript support](docs/javascript.md): the two engines, what each

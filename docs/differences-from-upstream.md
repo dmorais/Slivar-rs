@@ -67,8 +67,13 @@ Python has no upstream counterpart; how it differs from CPython is in
 
   `tsv` and `compound-hets` use the same classes, so the genotype column
   prints 2 for a hemizygous alternate and a hemizygous kid is never a
-  compound heterozygote; as in upstream, a kid het at a site where a parent
-  is hom-alt (a daughter of a hemizygous father) is not paired either.
+  compound heterozygote. A hemizygous parent is read as transmitting one
+  allele: a daughter het at one site from her hemizygous father and het at
+  another from her mother is a compound heterozygote, in `compound-hets`
+  and in the shipped `comphet_side`. Upstream after `+fixploidy -f 2`
+  never pairs it, because the father reads as `1/1`; a diploid `1/1`
+  parent keeps that rejection here too. A female with a called haploid
+  genotype on X (not Y or MT) prints one warning per run.
   `duo-del` and `ddc` keep upstream's reading, padding included, so their
   results are those of upstream and of slivar-rs 0.1.0: a haploid call next
   to diploid ones is unknown there; a haploid `1` is het when the record has

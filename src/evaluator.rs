@@ -660,6 +660,7 @@ pub struct Evaluator {
     slot_fam: u32,
     skip_non_variable: bool,
     info_warnings: usize,
+    warned_female_haploid: bool,
     /// Annotation archives applied to every record before evaluation.
     pub gnotaters: Vec<Gnotater>,
 }
@@ -783,6 +784,7 @@ impl Evaluator {
             groups: bound_groups,
             skip_non_variable: config.skip_non_variable,
             info_warnings: 0,
+            warned_female_haploid: false,
             gnotaters: Vec::new(),
         })
     }
@@ -883,6 +885,23 @@ impl Evaluator {
                 "[slivar] warning! found multiallelic site at {chrom}:{}. slivar will do sane things with this, but it's better to decompose",
                 rec.pos() + 1
             );
+        }
+
+        // A female with a haploid call on X: the pedigree sex or the caller's
+        // sex is wrong (45,X aside). Reported once; Y and MT are haploid for everyone.
+        if !self.warned_female_haploid && pv.ploidy.contains(&1) {
+            let chrom = rec.rid().and_then(|r| rec.header().rid2name(r).ok()).map(|c| String::from_utf8_lossy(c).into_owned()).unwrap_or_default();
+            if chrom == "chrX" || chrom == "X" {
+                let female = (0..pv.ploidy.len()).find(|&i| pv.ploidy[i] == 1 && pv.alts[i] >= 0 && self.shared.samples.get(i).is_some_and(|s| s.sex == crate::ped::Sex::Female));
+                if let Some(i) = female {
+                    self.warned_female_haploid = true;
+                    eprintln!(
+                        "[slivar] warning: {} is female in the pedigree but has a haploid call at {chrom}:{}; check the pedigree sex or the caller's. Reported once.",
+                        self.shared.samples[i].id,
+                        rec.pos() + 1
+                    );
+                }
+            }
         }
 
         if !self.shared.gene_fields.is_empty() {

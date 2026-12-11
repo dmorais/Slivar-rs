@@ -50,12 +50,13 @@ function x_recessive(kid, mom, dad) {
 }
 
 // heterozygous (1 side of compound het)
+// A hemizygous alternate (a father on X) carries one allele to transmit, like a het.
 function solo_ch_het_side(sample) {
-  return sample.het && hq1(sample)
+  return (sample.het || (sample.hemi && sample.hom_alt)) && hq1(sample)
 }
 
 function comphet_side(kid, mom, dad) {
-  return kid.het && (solo_ch_het_side(mom) != solo_ch_het_side(dad)) && mom.alts != 2 && dad.alts != 2 && solo_ch_het_side(kid) && hq1(mom) && hq1(dad);
+  return kid.het && (solo_ch_het_side(mom) != solo_ch_het_side(dad)) && (mom.alts != 2 || mom.hemi) && (dad.alts != 2 || dad.hemi) && solo_ch_het_side(kid) && hq1(mom) && hq1(dad);
 }
 
 // assume that mom and kid are affected.

@@ -68,13 +68,13 @@ def x_recessive(kid, mom, dad):
 
 
 def solo_ch_het_side(sample):
-    """Heterozygous (one side of a compound het)."""
-    return sample.het and hq1(sample)
+    """Heterozygous (one side of a compound het); a hemizygous alternate (a father on X) counts too."""
+    return (sample.het or (sample.hemi and sample.hom_alt)) and hq1(sample)
 
 
 def comphet_side(kid, mom, dad):
-    return (kid.het and solo_ch_het_side(mom) != solo_ch_het_side(dad) and mom.alts != 2 and dad.alts != 2
-            and solo_ch_het_side(kid) and hq1(mom) and hq1(dad))
+    return (kid.het and solo_ch_het_side(mom) != solo_ch_het_side(dad) and (mom.alts != 2 or mom.hemi)
+            and (dad.alts != 2 or dad.hemi) and solo_ch_het_side(kid) and hq1(mom) and hq1(dad))
 
 
 def fake_auto_dom(kid, mom, dad):

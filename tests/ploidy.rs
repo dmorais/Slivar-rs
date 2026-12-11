@@ -248,11 +248,11 @@ fn shipped_functions_handle_hemizygous_calls() {
         assert_eq!(flags(5400), xr, "{engine}: sex-blind calls of the same site");
         // Unaffected hemizygous dad, carrier daughter, hom-ref son: the son
         // looks like a uniparental disomy (dad hom-alt, mom hom-ref, kid
-        // hom-ref), and the daughter is not a compound-het side because dad
-        // is hom-alt. Both as on the sex-blind twin.
-        let hemi_dad = vec![("upd", "son")];
-        assert_eq!(flags(5100), hemi_dad, "{engine}: hemizygous dad");
-        assert_eq!(flags(5600), hemi_dad, "{engine}: sex-blind twin of 5100");
+        // hom-ref). The daughter's het came from her father's single X, so
+        // comphet_side counts him as the transmitting side; on the sex-blind
+        // twin he is a diploid 1/1 and upstream's rule rejects him.
+        assert_eq!(flags(5100), vec![("chs", "daughter"), ("upd", "son")], "{engine}: hemizygous dad");
+        assert_eq!(flags(5600), vec![("upd", "son")], "{engine}: sex-blind twin of 5100");
         let hemi_dad_homref_kids = vec![("upd", "son,daughter")];
         assert_eq!(flags(5700), hemi_dad_homref_kids, "{engine}");
         assert_eq!(flags(5800), hemi_dad_homref_kids, "{engine}: sex-blind twin of 5700");
@@ -361,10 +361,10 @@ fn review_fixture_with_padding_in_every_position() {
 /// A hemizygous kid is never a compound heterozygote: the son's two X
 /// variants in GH (one from mom, one from dad) sit on his single X, and
 /// would be paired if a hemizygous alternate were read as het. His
-/// autosomal pair in GA is found. The daughter's pairs in GX are not
-/// called either: at 5100 and 5600 her father is hom-alt (hemizygous or
-/// 1/1), which upstream's rule rejects, as after +fixploidy; 5000 and
-/// 5400 both come from her mother. See the docs.
+/// autosomal pair in GA is found. The daughter is paired in GX: 5100 (from
+/// her hemizygous father, who transmits his single X) with 5000 and with
+/// 5400 (from her mother). 5600, where the father is a diploid 1/1, keeps
+/// upstream's rejection, and 5000 with 5400 both come from the mother.
 #[test]
 fn compound_hets_skip_hemizygous_kids() {
     let tmp = std::env::temp_dir().join(format!("slivar-rs-ploidy-ch-{}", std::process::id()));
@@ -376,7 +376,37 @@ fn compound_hets_skip_hemizygous_kids() {
     let vcf = fs::read_to_string(&out).unwrap();
     let got = infos(&vcf);
     let pairs: Vec<(u32, String)> = got.iter().filter_map(|(pos, info)| info.get("slivar_comphet").map(|v| (*pos, v.clone()))).collect();
-    assert_eq!(pairs.len(), 2, "{vcf}");
-    assert!(pairs.iter().all(|(pos, v)| [1000, 1100].contains(pos) && v.starts_with("son/GA/")), "{pairs:?}");
+    let positions: Vec<u32> = pairs.iter().map(|(p, _)| *p).collect();
+    assert_eq!(positions, vec![1000, 1100, 5000, 5100, 5400], "{vcf}");
+    for (pos, v) in &pairs {
+        let who = if *pos < 5000 { "son/GA/" } else { "daughter/GX/" };
+        assert!(v.split(',').all(|p| p.starts_with(who)), "{pos}: {v}");
+    }
+    assert!(pairs.iter().find(|(p, _)| *p == 5100).unwrap().1.split(',').count() == 2, "5100 pairs with 5000 and 5400");
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+/// A female with a called haploid genotype on X gets one warning per run;
+/// a haploid `.` on Y (normal for a female) gets none.
+#[test]
+fn female_haploid_x_call_warns_once() {
+    let tmp = std::env::temp_dir().join(format!("slivar-rs-ploidy-warn-{}", std::process::id()));
+    fs::create_dir_all(&tmp).unwrap();
+    let vcf = tmp.join("w.vcf");
+    let header = fs::read_to_string(repo().join("tests/data/ploidy.vcf")).unwrap();
+    let header: String = header.lines().filter(|l| l.starts_with('#')).map(|l| format!("{l}\n")).collect();
+    fs::write(
+        &vcf,
+        format!(
+            "{header}chrX\t100\t.\tA\tG\t50\tPASS\t.\tGT\t0\t1\t1\t0/1\nchrX\t200\t.\tA\tG\t50\tPASS\t.\tGT\t0\t0\t1\t0/0\nchrY\t300\t.\tA\tG\t50\tPASS\t.\tGT\t1\t.\t1\t.\n"
+        ),
+    )
+    .unwrap();
+    let vcf_str = vcf.to_str().unwrap().to_string();
+    let (code, _, stderr, _) = run("expr", &["-v", &vcf_str, "-p", "tests/data/ploidy.ped", "--sample-expr", "h:sample.hemi"], true);
+    assert_eq!(code, 0, "{stderr}");
+    let warnings: Vec<&str> = stderr.lines().filter(|l| l.contains("female in the pedigree but has a haploid call")).collect();
+    assert_eq!(warnings.len(), 1, "{stderr}");
+    assert!(warnings[0].contains("mom") && warnings[0].contains("chrX:100"), "{}", warnings[0]);
     let _ = fs::remove_dir_all(&tmp);
 }
