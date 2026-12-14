@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-Nothing yet.
+- Docs: an X-linked pair through a hemizygous parent is reported whatever
+  that parent's affected status; the caveat for a healthy father is in
+  [differences-from-upstream.md](differences-from-upstream.md#genotypes-and-fields).
 
 ## 0.3.0 (2026-12-11)
 
