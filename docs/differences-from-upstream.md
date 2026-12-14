@@ -77,6 +77,12 @@ Python has no upstream counterpart; how it differs from CPython is in
   diploid `1/1` parent keeps that rejection here too, and so does a haploid
   call to another ALT than the first (`2`), which a kid of class 1 cannot
   carry.
+  The pair is reported whatever the hemizygous parent's affected status:
+  slivar-rs reports the genotype and leaves the interpretation to the
+  reader. A healthy hemizygous father carries the variant as his only copy,
+  which is evidence against that variant being pathogenic on its own; an
+  affected father with a carrier mother is the classic way a daughter gets
+  an X-linked recessive disease.
   The pedigree sex of the kid is not consulted: a son called diploid on X
   next to a hemizygous father (an inconsistent call set) can be paired
   through him. `expr` warns once per run when a pedigree female has a
